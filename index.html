@@ -1108,9 +1108,19 @@ function ocelotRepasseDados(forn,mes){
     ajustes.sort(function(a,b){return a.data<b.data?-1:1;});
   }
   const totRep=vendas.reduce(function(s,g){return s+g.rep;},0);
+  // 03/12/2026: minimo garantido x estimativa acima do minimo (pedido do Tiago, visivel para nos e para o fornecedor).
+  // minimo_unitario = minimo em vigor na venda (cadastrado, ou piso de R$ 40); compensacao_minimo = abatimento da
+  // compensacao do minimo (desde dez/2026; ver ml-ocelot-dados v40).
+  const cmp={gar:0,unGar:0,acima:0,sem:0,unSem:0,comp:0,nComp:0};
+  vendas.forEach(function(g){g.itens.forEach(function(x){
+    const it=x.it,q=Number(it.quantidade||0);
+    if(it.minimo_unitario!=null&&!it.devolucao_com_custo&&it.status!=='cancelled'){const m=Number(it.minimo_unitario)*(q>0?q:1);cmp.gar+=m;cmp.unGar+=q;cmp.acima+=x.rep-m;}
+    else{cmp.sem+=x.rep;cmp.unSem+=q;}
+    if(Number(it.compensacao_minimo||0)>0){cmp.comp+=Number(it.compensacao_minimo);cmp.nComp++;}
+  });});
   const totAj=ajustes.reduce(function(s,a){return s+a.valor;},0);
   const totAd=adiant.reduce(function(s,a){return s+Number(a.valor||0);},0);
-  return {fid:fid,reg:reg,adiant:adiant,vendas:vendas,foraFech:foraFech,ajustes:ajustes,
+  return {fid:fid,reg:reg,adiant:adiant,vendas:vendas,foraFech:foraFech,ajustes:ajustes,cmp:cmp,
     totRep:reg?Number(reg.valor_pago||0):totRep,totRepCalc:totRep,totAj:reg?Number(reg.estorno_aplicado||0):totAj,totAd:totAd,
     saldo:reg?Number(reg.valor_transferido||0):(totRep-totAj-totAd),
     un:vendas.reduce(function(s,g){return s+g.un;},0)};
@@ -1167,6 +1177,16 @@ function htmlOcelotRepasseAba(){
     h+='</div>';
   }
   h+='</div>';
+  // 03/12/2026: minimo garantido x estimativa acima do minimo
+  if(mes>='2026-11-01'&&(R.cmp.unGar>0||R.cmp.comp>0)){
+    const C=R.cmp;
+    h+='<div style="'+cardSt+'"><div style="padding:10px 12px;font-weight:700;border-bottom:1px solid var(--line)">Mínimo garantido e estimativa acima do mínimo</div><table style="width:100%;table-layout:auto;border-collapse:collapse;font-size:14px">';
+    h+='<tr><td style="'+td+'"><b>Mínimo garantido</b> — repasse mínimo de cada produto × unidades vendidas ('+C.unGar+' un.)<div style="font-size:12px;color:var(--muted)">Valor com que o fornecedor sempre pode contar nas vendas de produtos com mínimo cadastrado.</div></td><td style="'+tdn+';font-weight:700">'+dreBRL(C.gar)+'</td></tr>';
+    h+='<tr><td style="'+td+'">(+) Estimativa acima do mínimo — vendas que saíram com valor maior'+(C.comp>0?'<div style="font-size:12px;color:var(--muted)">Já descontada a compensação do mínimo: '+dreBRL(C.comp)+' que a Ocelot pagou para completar o mínimo em vendas abaixo dele, abatidos do que vendeu acima ('+C.nComp+' vendas). Assim ninguém sai perdendo.</div>':'')+'</td><td style="'+tdn+';color:'+(C.acima>=0?'var(--up)':'var(--down)')+'">'+dreBRL(C.acima)+'</td></tr>';
+    if(C.unSem>0||Math.abs(C.sem)>=0.01)h+='<tr><td style="'+td+'">(+) Produtos sem mínimo em vigor na data da venda — pela fórmula ('+C.unSem+' un.)</td><td style="'+tdn+'">'+dreBRL(C.sem)+'</td></tr>';
+    h+='<tr><td style="'+td+';font-weight:700">= Repasse das vendas do mês</td><td style="'+tdn+';font-weight:700">'+dreBRL(C.gar+C.acima+C.sem)+'</td></tr></table>';
+    h+='<div style="padding:8px 12px;font-size:12px;color:var(--muted)">O mínimo garantido não muda depois do fechamento. A estimativa acima do mínimo só se confirma quando o mês fecha (custo real de anúncios, devoluções e acertos).</div></div>';
+  }
   // 2. ajustes
   h+='<div style="'+cardSt+'"><div style="padding:10px 12px;font-weight:700;border-bottom:1px solid var(--line)">2. Vendas de meses anteriores — acertos neste fechamento</div>';
   h+='<div style="padding:6px 12px;font-size:12px;color:var(--muted)">Vendas de um mês já fechado que mudaram depois do fechamento. O acerto é o repasse já pago menos o repasse que vale hoje. <b>2a</b>: vendas devolvidas — o repasse que foi pago volta (desconta do fornecedor). <b>2b</b>: vendas que passaram a valer — ficaram fora do fechamento anterior, ou o Mercado Livre cobriu a mediação e o dinheiro ficou com a Ocelot — o repasse é pago agora.</div>';

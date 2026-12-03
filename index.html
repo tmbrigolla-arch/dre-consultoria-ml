@@ -2957,7 +2957,7 @@ async function ocelotSalvaMinimo(k){
   const ant=OCELOT_REPMIN.itens[ch];
   const bruto=String(inp.value||'').trim().replace(/\s|R\$/g,'');
   let valor=null;
-  if(bruto!==''){valor=Math.round(Number(bruto.indexOf(',')>=0?bruto.replace(/\./g,'').replace(',','.'):bruto)*100)/100;if(!(valor>0)){alert('Valor inválido.');ocelotPintaMinimo(k,ch);return;}}
+  if(bruto!==''){valor=Math.round(Number(bruto.indexOf(',')>=0?bruto.replace(/\./g,'').replace(',','.'):bruto)*100)/100;if(!(valor>=0)){alert('Valor inválido.');ocelotPintaMinimo(k,ch);return;}}
   if((valor==null&&ant==null)||(valor!=null&&ant!=null&&Math.abs(valor-ant)<0.005)){ocelotPintaMinimo(k,ch);return;}
   const poe=function(x){if(x==null)delete OCELOT_REPMIN.itens[ch];else OCELOT_REPMIN.itens[ch]=x;};
   poe(valor); ocelotPintaMinimo(k,ch,'salvando…');
@@ -4902,7 +4902,8 @@ function proPart(c){
 // REPASSE MINIMO na Promocoes (02/11/2026, pedido do Tiago): compara o repasse que o PRECO DA CAMPANHA gera
 // (antes do piso de R$ 40) com o minimo do produto (coluna Repasse min. do Cadastro; sem cadastro = R$ 40).
 // So avisa e destaca: nao barra a adesao.
-function proMinimo(i){const M=OCELOT_REPMIN.itens;return M['sku:'+i.sku]??M['mlb:'+i.item_id]??OCELOT_REPMIN.padrao;}
+// 03/12/2026: minimo do anuncio vem antes do SKU (anuncio diferente com o mesmo SKU herdava o minimo errado); 0 = sem minimo
+function proMinimo(i){const M=OCELOT_REPMIN.itens;return M['mlb:'+i.item_id]??M['sku:'+i.sku]??OCELOT_REPMIN.padrao;}
 function proRepassePreco(i){
   if(i.cmv_origem==='custo_cadastrado')return i.cmv;
   const rp=PRO.pct&&PRO.pct.repasse;

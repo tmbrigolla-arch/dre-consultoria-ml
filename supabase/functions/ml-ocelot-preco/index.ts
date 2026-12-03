@@ -321,7 +321,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, valor: null, padrao: REPASSE_MIN_PADRAO });
     }
     const valor = r2(Number(body.valor));
-    if (!(valor > 0 && valor < 100000)) return json({ ok: false, erro: "valor invalido" }, 400);
+    if (!(valor >= 0 && valor < 100000)) return json({ ok: false, erro: "valor invalido" }, 400); // 0 = sem minimo (03/12/2026)
     const { error } = await admin.from("ocelot_repasse_minimo").upsert({ conta_id: OCELOT_CONTA, tipo, chave, valor, usuario_id: u.id, atualizado_em: new Date().toISOString() });
     if (error) return json({ ok: false, erro: error.message }, 500);
     return json({ ok: true, valor });
@@ -445,13 +445,14 @@ async function sairPromocoes(admin: any, itemId: string, lista: any[]) {
   return { ok: false, erro: "o ML aceitou a saída, mas a promoção ainda aparece ativa; tente de novo em alguns minutos", resultados };
 }
 
-// minimo do SKU; senao do anuncio; senao o padrao (R$ 40)
+// 03/12/2026: minimo do ANUNCIO; senao do SKU; senao o padrao (R$ 40). Anuncio vem antes porque anuncios diferentes
+// com o mesmo SKU no ML herdavam o minimo errado. Valor 0 no anuncio = sem minimo.
 async function repasseMinimo(admin: any, sku: string | null, itemId: string) {
   const q = (tipo: string, chave: string) => admin.from("ocelot_repasse_minimo").select("valor")
     .eq("conta_id", OCELOT_CONTA).eq("tipo", tipo).eq("chave", chave).maybeSingle();
-  if (sku) { const { data } = await q("sku", sku); if (data) return { valor: Number(data.valor), origem: "sku" }; }
   const { data } = await q("mlb", itemId);
   if (data) return { valor: Number(data.valor), origem: "anuncio" };
+  if (sku) { const { data } = await q("sku", sku); if (data) return { valor: Number(data.valor), origem: "sku" }; }
   return { valor: REPASSE_MIN_PADRAO, origem: "padrao" };
 }
 

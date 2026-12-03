@@ -68,10 +68,18 @@ const REPMIN_DESDE="2026-11-01";
 // nov/2026 -- o ML sempre estorna a tarifa de cancelamento (BVV*), so que as vezes semanas depois; contar a tarifa
 // antes do estorno deixava a venda negativa no repasse e gerava ida e volta. O frete que ficou cobrado continua.
 const TARIFA_CANC_DESDE="2026-11-01";
+// v37 (03/12/2026, pedido do Tiago): minimo cadastrado no ANUNCIO vale antes do minimo do SKU (anuncios diferentes com
+// o mesmo SKU no ML herdavam o minimo errado). Valor 0 = sem minimo.
+// v38 (03/12/2026, pedido do Tiago), vendas desde nov/2026: (1) frete ESTORNADO pelo ML em venda ativa (BXDE na fatura)
+// sai do frete da venda -- vale o liquido da fatura (CXDE + BXDE); (2) frete de DEVOLUCAO (CXDED/BXDED) vai para o
+// fornecedor na venda cancelada, junto do frete; se o ML estornar depois, o ajuste do fechamento devolve. Mesma regra
+// em ocelot_vendas_calc (e o frete de devolucao sai das tarifas da conta em ocelot_base_fechamento).
+const FRETE_FATURA_DESDE="2026-11-01";
 const REPASSE_DESDE="2026-09-01", REPASSE_PADRAO=17.5, REPASSE_SOMA_DESDE="2026-10-01";
 const FRETE79_DESDE="2026-10-01", FRETE_MIN_ITEM=79, PISO_PACOTE_DESDE="2026-10-01", FRETE_REF_PADRAO=11.05;
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,content-type,apikey","Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
 function json(o:unknown,s=200){return new Response(JSON.stringify(o),{status:s,headers:{...cors,"Content-Type":"application/json"}});}
+function r2g(x:number){return Math.round(x*100)/100+0;}
 function mesDe(dataVenda:string){return dataVenda.slice(0,7)+"-01";}
 function elegivelPisoTeto(titulo:string,fidFornecedor:string|null|undefined){
   const t=(titulo||"").toLowerCase();
@@ -220,25 +228,50 @@ Deno.serve(async(req)=>{
       v.valor_liquido=Number(v.valor_venda||0)-Number(v.taxa_ml||0)-Number(v.frete_vendedor||0);
     }
   }
+  const {data:mapaCat}=await supabase.from("ml_mapa_categoria").select("codigo,categoria");
+  const catDe:Record<string,string>={};
+  for(const m of (mapaCat||[]))catDe[m.codigo]=m.categoria;
+  // v38: frete estornado pelo ML (BXDE) em pacote/pedido com venda desde nov/2026: frete = liquido da fatura
+  { const freteKey:Record<string,number>={}, porKeyOrd:Record<string,Record<string,number>>={};
+    for(const v of vendas){
+      if(mesDe(String(v.data_venda))<FRETE_FATURA_DESDE)continue;
+      const k=String(v.pack_id||v.order_id), o=String(v.order_id);
+      (porKeyOrd[k]=porKeyOrd[k]||{})[o]=(porKeyOrd[k][o]||0)+Number(v.frete_vendedor||0);
+    }
+    const ordK:Record<string,string>={};
+    for(const k in porKeyOrd)for(const o in porKeyOrd[k])ordK[o]=k;
+    const ids=Object.keys(ordK), net:Record<string,number>={}, temEst:Record<string,boolean>={};
+    for(let i=0;i<ids.length;i+=150){
+      const {data:fat}=await supabase.from("ml_faturamento_detalhe").select("order_id,detail_sub_type,valor").eq("conta_id",OCELOT_CONTA).in("order_id",ids.slice(i,i+150)).range(0,9999);
+      for(const d of (fat||[])){
+        if(catDe[d.detail_sub_type]!=="frete")continue;
+        const k=ordK[String(d.order_id)];net[k]=(net[k]||0)+Number(d.valor||0);if(Number(d.valor)<0)temEst[k]=true;
+      }
+    }
+    for(const k in temEst){const tot=Math.max(...Object.values(porKeyOrd[k]));freteKey[k]=tot>0?Math.min(1,Math.max(0,net[k])/tot):1;}
+    for(const v of vendas){
+      const f=freteKey[String(v.pack_id||v.order_id)];
+      if(f==null||f>=1||mesDe(String(v.data_venda))<FRETE_FATURA_DESDE)continue;
+      const fr=Number(v.frete_vendedor||0);
+      v.frete_vendedor=fr*f;v.valor_liquido=Number(v.valor_liquido||0)+fr*(1-f);v.frete_estornado_ml=r2g(fr*(1-f));
+    }
+  }
   // v21: pacotes com pelo menos um item ativo (o frete do pacote fica nos itens ativos)
   const packAtivo:Record<string,boolean>={};
   for(const v of vendas)if(v.status!=="cancelled")packAtivo[String(v.pack_id||v.order_id)]=true;
   // v21: custo que ficou na fatura do ML para cada pedido cancelado (taxa de venda + frete)
-  const custoCancelado:Record<string,{tx:number,fr:number}>={};
+  const custoCancelado:Record<string,{tx:number,fr:number,fd:number}>={};
   const idsCanc=Array.from(new Set(vendas.filter((v:any)=>v.status==="cancelled").map((v:any)=>String(v.order_id))));
   if(idsCanc.length){
-    const {data:mapaCat}=await supabase.from("ml_mapa_categoria").select("codigo,categoria");
-    const catDe:Record<string,string>={};
-    for(const m of (mapaCat||[]))catDe[m.codigo]=m.categoria;
     for(let i=0;i<idsCanc.length;i+=150){
       const lote=idsCanc.slice(i,i+150);
       const {data:fat}=await supabase.from("ml_faturamento_detalhe").select("order_id,detail_sub_type,valor").eq("conta_id",OCELOT_CONTA).in("order_id",lote).range(0,9999);
       for(const d of (fat||[])){
         const cat=catDe[d.detail_sub_type];
-        if(cat!=="taxa_ml"&&cat!=="frete")continue;
+        if(cat!=="taxa_ml"&&cat!=="frete"&&cat!=="frete_devolucao")continue;
         const k=String(d.order_id);
-        if(!custoCancelado[k])custoCancelado[k]={tx:0,fr:0};
-        if(cat==="taxa_ml")custoCancelado[k].tx+=Number(d.valor||0);else custoCancelado[k].fr+=Number(d.valor||0);
+        if(!custoCancelado[k])custoCancelado[k]={tx:0,fr:0,fd:0};
+        if(cat==="taxa_ml")custoCancelado[k].tx+=Number(d.valor||0);else if(cat==="frete")custoCancelado[k].fr+=Number(d.valor||0);else custoCancelado[k].fd+=Number(d.valor||0);
       }
     }
   }
@@ -382,7 +415,7 @@ Deno.serve(async(req)=>{
       const shareP=vendaPorPedido[String(v.order_id)]>0?valorVenda/vendaPorPedido[String(v.order_id)]:1;
       const r2=(x:number)=>Math.round(x*100)/100+0;
       const tx=(cc&&mes<TARIFA_CANC_DESDE)?r2(cc.tx*shareP):0;
-      const fr=(cc&&!packAtivo[String(v.pack_id||v.order_id)])?r2(cc.fr*shareP):0;
+      const fr=((cc&&!packAtivo[String(v.pack_id||v.order_id)])?r2(cc.fr*shareP):0)+((cc&&mes>=FRETE_FATURA_DESDE)?r2(cc.fd*shareP):0);
       const custo=r2(tx+fr);
       if(Math.abs(custo)>=0.01){
         // devolucao/mediacao com custo: entra na DRE; CMV = liquido (prejuizo vai pro fornecedor)
@@ -425,7 +458,7 @@ Deno.serve(async(req)=>{
         ||(mes>=REPASSE_SOMA_DESDE&&responsavel_cmv==="alan"&&tituloLow.indexOf("balan")!==-1);
       // v31: minimo cadastrado do produto (SKU, senao anuncio) substitui o piso de R$ 40, desde nov/2026
       const tVenda=v.data_venda_ts?Date.parse(v.data_venda_ts):Date.parse(v.data_venda+"T23:59:59-03:00");
-      const minCad=mes>=REPMIN_DESDE?(minimoEm("sku",skuItem,tVenda)??minimoEm("mlb",v.item_id,tVenda)):undefined;
+      const minCad=mes>=REPMIN_DESDE?(minimoEm("mlb",v.item_id,tVenda)??minimoEm("sku",skuItem,tVenda)):undefined;
       const pisoUn:number|null=minCad!=null?minCad:(ehCubaMiguel?CMV_PISO:null);
       if(pisoUn!=null&&cmv_unit_bruto<pisoUn){
         cmv_unitario=pisoUn;cmv_origem="formula_piso";piso_unitario=pisoUn;

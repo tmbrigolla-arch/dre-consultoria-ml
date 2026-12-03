@@ -4,7 +4,7 @@
 //   frete    = frete gratis do vendedor (/users/{id}/shipping_options/free) se P >= R$ 79; abaixo, R$ 11,05;
 //   liquido  = P - comissao - frete;
 //   CMV      = custo cadastrado do SKU/anuncio no mes corrente; senao liquido - repasse% x P (regra do mes),
-//              com piso = repasse minimo do produto (Cadastro, SKU senao anuncio; desde 22/11/2026 vale no pagamento);
+//              com piso = repasse minimo do produto (Cadastro, anuncio senao SKU; desde 22/11/2026 vale no pagamento);
 //              sem minimo cadastrado, R$ 40/un em cuba do Miguel e balanco do Alan;
 //   resultado = liquido - CMV - (imposto + Ads + custo fixo)% x P;  margem = resultado / P.
 // repasse% = imposto + gestao + Ads + custo fixo (ocelot_repasse_pct): pela formula a Ocelot fica com a gestao.
@@ -40,7 +40,8 @@ export async function contextoMargem(admin: any, conta: string, itemId: string) 
     admin.from("ocelot_itens_sku").select("sku").eq("conta_id", conta).eq("item_id", itemId).maybeSingle(),
     admin.from("ocelot_item_fornecedor").select("fornecedor_id").eq("conta_id", conta).eq("item_id", itemId).maybeSingle(),
   ]);
-  // repasse minimo atual do produto: SKU, senao o anuncio
+  // repasse minimo atual do produto: ANUNCIO, senao o SKU (03/12/2026: anuncios diferentes com o mesmo SKU herdavam
+  // o minimo errado; valor 0 no anuncio = sem minimo)
   const minQ = (tipo: string, chave: string) => admin.from("ocelot_repasse_minimo").select("valor")
     .eq("conta_id", conta).eq("tipo", tipo).eq("chave", chave).maybeSingle();
   const [{ data: minSku }, { data: minMlb }] = await Promise.all([
@@ -59,7 +60,7 @@ export async function contextoMargem(admin: any, conta: string, itemId: string) 
   }
   const t = semAcento(v.title || "");
   const temPiso = (fornId === MIGUEL_ID && t.includes("cuba")) || (fornId === ALAN_ID && t.includes("balan"));
-  const piso: number | null = num((minSku || minMlb)?.valor) ?? (temPiso ? CMV_PISO : null);
+  const piso: number | null = num((minMlb || minSku)?.valor) ?? (temPiso ? CMV_PISO : null);
   let custoManual: number | null = null;
   {
     const base = () => admin.from("ocelot_custos_sku").select("sku, item_id, custo_unitario").eq("conta_id", conta).eq("mes_competencia", mes);

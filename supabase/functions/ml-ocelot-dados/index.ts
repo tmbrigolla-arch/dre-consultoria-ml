@@ -75,6 +75,11 @@ const TARIFA_CANC_DESDE="2026-11-01";
 // fornecedor na venda cancelada, junto do frete; se o ML estornar depois, o ajuste do fechamento devolve. Mesma regra
 // em ocelot_vendas_calc (e o frete de devolucao sai das tarifas da conta em ocelot_base_fechamento).
 const FRETE_FATURA_DESDE="2026-11-01";
+// v39 (03/12/2026, pedido do Tiago): CUPOM do vendedor (coupon_fee do Mercado Pago, parte da Ocelot no cupom de
+// campanha do ML; nao vem na fatura nem na tarifa do pedido) entra como custo da venda desde nov/2026: soma na tarifa
+// e sai do liquido, entao reduz o repasse do fornecedor (como desconto de promocao; o piso do produto continua valendo).
+// Gravado por ml-ocelot-vendas v13 em ocelot_vendas_itens.cupom_vendedor. Mesma regra em ocelot_vendas_calc.
+const CUPOM_DESDE="2026-11-01";
 const REPASSE_DESDE="2026-09-01", REPASSE_PADRAO=17.5, REPASSE_SOMA_DESDE="2026-10-01";
 const FRETE79_DESDE="2026-10-01", FRETE_MIN_ITEM=79, PISO_PACOTE_DESDE="2026-10-01", FRETE_REF_PADRAO=11.05;
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,content-type,apikey","Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
@@ -353,6 +358,12 @@ Deno.serve(async(req)=>{
       it.valor_liquido=Number(it.valor_venda||0)-Number(it.taxa_ml||0)-freteItem-Number(it.valor_devolvido||0);
     }
   }
+  // v39: cupom do vendedor (depois do rateio do frete, que recalcula o liquido dos pacotes)
+  for(const v of vendas){
+    const c=Number(v.cupom_vendedor||0);
+    if(v.status==="cancelled"||!(c>0)||mesDe(String(v.data_venda))<CUPOM_DESDE)continue;
+    v.taxa_ml=Number(v.taxa_ml||0)+c;v.valor_liquido=Number(v.valor_liquido||0)-c;v.cupom_ml=r2g(c);
+  }
   const mesesPresentes=new Set<string>();
   for(const v of (vendasTodas||[]))mesesPresentes.add(mesDe(v.data_venda));
   const {data:snapsAll}=await supabase.from("snapshots").select("periodo_inicio,periodo_fim,tacos,granularidade").eq("conta_id",OCELOT_CONTA).not("tacos","is",null).order("periodo_fim",{ascending:false}).limit(40);
@@ -517,7 +528,7 @@ Deno.serve(async(req)=>{
   const porPedido:Record<string,any>={};
   for(const v of vendasCalc){
     const k=String(v.pack_id||v.order_id);
-    if(!porPedido[k])porPedido[k]={order_id:v.order_id,pack_id:v.pack_id,order_ids:[],is_carrinho:false,data_venda:v.data_venda,data_venda_ts:v.data_venda_ts,status:v.status,itens:[],valor_venda:0,taxa_ml:0,frete_vendedor:0,valor_devolvido:0,valor_liquido:0,cmv_total:0,resultado:0,imposto_valor:0,ads_valor:0,custofixo_valor:0,tem_breakdown:false,devolucao_com_custo:false,forma_pagamento:v.forma_pagamento??null,parcelas:v.parcelas??null};
+    if(!porPedido[k])porPedido[k]={order_id:v.order_id,pack_id:v.pack_id,order_ids:[],is_carrinho:false,data_venda:v.data_venda,data_venda_ts:v.data_venda_ts,status:v.status,itens:[],valor_venda:0,taxa_ml:0,cupom_ml:0,frete_vendedor:0,valor_devolvido:0,valor_liquido:0,cmv_total:0,resultado:0,imposto_valor:0,ads_valor:0,custofixo_valor:0,tem_breakdown:false,devolucao_com_custo:false,forma_pagamento:v.forma_pagamento??null,parcelas:v.parcelas??null};
     const p=porPedido[k];
     p.itens.push(v);
     if(!p.order_ids.includes(v.order_id))p.order_ids.push(v.order_id);
@@ -526,6 +537,7 @@ Deno.serve(async(req)=>{
     if(v.devolucao_com_custo)p.devolucao_com_custo=true;
     p.valor_venda+=Number(v.valor_venda||0);
     p.taxa_ml+=Number(v.taxa_ml||0);
+    p.cupom_ml+=Number(v.cupom_ml||0);
     p.frete_vendedor+=Number(v.frete_vendedor||0);
     p.valor_devolvido+=Number(v.valor_devolvido||0);
     p.valor_liquido+=Number(v.valor_liquido||0);

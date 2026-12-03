@@ -64,9 +64,6 @@ const CMV_PISO=40, CMV_TETO=90;
 // VIGENCIA: vale o minimo em vigor na hora da venda (ocelot_repasse_minimo_hist, gravado por trigger): cadastrado ou
 // alterado vale das vendas daquele momento em diante; apagado (valor null) tambem.
 const REPMIN_DESDE="2026-11-01";
-// v32: comissao de afiliado entra no repasse do MES DA FATURA em que o ML cobrou, desde nov/2026 (pedido do Tiago:
-// sempre a do mes corrente, para nunca duplicar; o de faturas anteriores fica com a Ocelot)
-const AFILIADO_DESDE="2026-11-01";
 const REPASSE_DESDE="2026-09-01", REPASSE_PADRAO=17.5, REPASSE_SOMA_DESDE="2026-10-01";
 const FRETE79_DESDE="2026-10-01", FRETE_MIN_ITEM=79, PISO_PACOTE_DESDE="2026-10-01", FRETE_REF_PADRAO=11.05;
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,content-type,apikey","Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
@@ -542,38 +539,6 @@ Deno.serve(async(req)=>{
   const {data:repasses}=await supabase.from("ocelot_pagamentos_fornecedor").select("*").eq("conta_id",OCELOT_CONTA);
   const {data:estornosAplicados}=await supabase.from("ocelot_estorno_detalhe").select("fornecedor_id,mes_origem,mes_absorcao,order_id,item_id,titulo,data_venda,valor_pago_antes,valor_atual,diferenca").eq("conta_id",OCELOT_CONTA).range(0,9999);
   const {data:adiantamentos}=await supabase.from("ocelot_adiantamentos").select("id,fornecedor_id,mes_competencia,valor,data,observacao").eq("conta_id",OCELOT_CONTA).range(0,9999);
-  // v32 (03/12/2026, pedido do Tiago): comissao de AFILIADO (fatura do ML, categoria "afiliados": CVAF e o estorno
-  // BVAF) sai do repasse do fornecedor dono do produto, no MES DA FATURA (mes_competencia) -- cada lancamento entra
-  // uma vez so, no mes em que o ML cobrou, qualquer que seja a data da venda. Desde nov/2026. Deixou de entrar no %
-  // de custo fixo (ocelot_base_fechamento).
-  const afiliados:any[]=[];
-  { const {data:mc}=await supabase.from("ml_mapa_categoria").select("codigo").eq("categoria","afiliados");
-    const cods=(mc||[]).map((r:any)=>r.codigo);
-    const rows:any[]=[];
-    if(cods.length)for(let off=0;off<50000;off+=1000){
-      const {data:af}=await supabase.from("ml_faturamento_detalhe").select("detail_id,mes_competencia,order_id,item_id,valor,detail_sub_type").eq("conta_id",OCELOT_CONTA).in("detail_sub_type",cods).gte("mes_competencia",AFILIADO_DESDE).order("detail_id").range(off,off+999);
-      for(const r of (af||[]))rows.push(r);
-      if(!af||af.length<1000)break;
-    }
-    const ids=Array.from(new Set(rows.map((r:any)=>String(r.order_id)).filter((x:string)=>x&&x!=="null")));
-    const vend:Record<string,any[]>={}, pagos:Record<string,string>={};
-    for(let i=0;i<ids.length;i+=150){
-      const lote=ids.slice(i,i+150);
-      const {data:vv}=await supabase.from("ocelot_vendas_itens").select("order_id,pack_id,item_id,titulo,data_venda,valor_venda,responsavel_cmv").eq("conta_id",OCELOT_CONTA).in("order_id",lote).range(0,9999);
-      for(const r of (vv||[]))(vend[String(r.order_id)]=vend[String(r.order_id)]||[]).push(r);
-      const {data:pg}=await supabase.from("ocelot_pagamento_itens").select("order_id,item_id,fornecedor_id").eq("conta_id",OCELOT_CONTA).in("order_id",lote).range(0,9999);
-      for(const r of (pg||[]))pagos[String(r.order_id)+"|"+r.item_id]=r.fornecedor_id;
-    }
-    for(const r of rows){
-      const its=vend[String(r.order_id)]||[];
-      const it=its.find((x:any)=>String(x.item_id)===String(r.item_id))||its[0]||null;
-      const itemId=it?it.item_id:(r.item_id||null);
-      const fidPago=itemId?pagos[String(r.order_id)+"|"+itemId]:undefined;
-      const resp=fidPago?COD_FORN[fidPago]:(it?(it.responsavel_cmv||COD_FORN[fornecedorPorItem[it.item_id]||""]||classifyResponsavel(it.titulo)):(r.item_id?COD_FORN[fornecedorPorItem[r.item_id]||""]:null))||null;
-      afiliados.push({detail_id:r.detail_id,mes_competencia:r.mes_competencia,order_id:r.order_id,pack_id:it?it.pack_id:null,item_id:itemId,
-        titulo:it?it.titulo:null,data_venda:it?it.data_venda:null,valor:Math.round(Number(r.valor||0)*100)/100,responsavel_cmv:resp,estorno:r.detail_sub_type!=="CVAF"});
-    }
-  }
   if(soAlterados){
     // (a) venda paga num fechamento que mudou depois; (b) venda que ficou FORA de um fechamento registrado
     const FID:Record<string,string>={miguel:MIGUEL_ID,alan:ALAN_ID,ocelot:TIAGO_ID};
@@ -608,8 +573,8 @@ Deno.serve(async(req)=>{
       parametros:(parametros||[]).map((p:any)=>({mes_competencia:p.mes_competencia,fechado:p.fechado})),
       repasse_pct_por_mes:repassePctMap,tacos_fonte_por_mes:tacosFonteMap,
       repasses:(repasses||[]).filter(doFid),adiantamentos:(adiantamentos||[]).filter(doFid),estornos_aplicados:(estornosAplicados||[]).filter(doFid),
-      afiliados:afiliados.filter((a:any)=>a.responsavel_cmv===e.cod),dias,mes_filtro:mesParam,meses_disponiveis:mesesDisponiveis});
+      dias,mes_filtro:mesParam,meses_disponiveis:mesesDisponiveis});
   }
   const {data:snap}=await supabase.from("snapshots").select("ad_spend,periodo_fim").eq("conta_id",OCELOT_CONTA).order("periodo_fim",{ascending:false}).limit(1).maybeSingle();
-  return json({pedidos,resumo,waterfall,por_forma_pagamento:porFormaPagamento,por_responsavel:porResponsavel,cancelados_count:new Set(cancelados.map((v:any)=>String(v.order_id))).size,devolucoes_custo_count:new Set(devolucoesCusto.map((v:any)=>String(v.order_id))).size,custos:custos||[],parametros:parametros||[],skus,itens_sem_sku:itensSemSku,itens_periodo:ultimoPeriodo,fixo_pct_por_mes:fixoPctMap,tacos_pct_por_mes:tacosPctMap,tacos_fonte_por_mes:tacosFonteMap,repasse_pct_por_mes:repassePctMap,ads_referencia:snap||null,repasses:repasses||[],adiantamentos:adiantamentos||[],estornos_aplicados:estornosAplicados||[],afiliados,dias,mes_filtro:mesParam,meses_disponiveis:mesesDisponiveis});
+  return json({pedidos,resumo,waterfall,por_forma_pagamento:porFormaPagamento,por_responsavel:porResponsavel,cancelados_count:new Set(cancelados.map((v:any)=>String(v.order_id))).size,devolucoes_custo_count:new Set(devolucoesCusto.map((v:any)=>String(v.order_id))).size,custos:custos||[],parametros:parametros||[],skus,itens_sem_sku:itensSemSku,itens_periodo:ultimoPeriodo,fixo_pct_por_mes:fixoPctMap,tacos_pct_por_mes:tacosPctMap,tacos_fonte_por_mes:tacosFonteMap,repasse_pct_por_mes:repassePctMap,ads_referencia:snap||null,repasses:repasses||[],adiantamentos:adiantamentos||[],estornos_aplicados:estornosAplicados||[],dias,mes_filtro:mesParam,meses_disponiveis:mesesDisponiveis});
 });

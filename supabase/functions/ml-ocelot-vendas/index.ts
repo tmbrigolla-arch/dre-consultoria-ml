@@ -34,6 +34,11 @@ const FOLGA_DIAS=15;
 //  (2) falha da busca no ML deixava de ser silenciosa: a resposta traz ok=false e o erro.
 //  (3) toda execucao vai para ml_sync_vendas_log (base do "ultima sincronizacao" e do
 //      "pula se sincronizou ha menos de 2 min"). origem: cron (segredo), painel (segredo + origem=painel), manual (JWT).
+// v13 (03/12/2026, pedido do Tiago): grava cupom_vendedor = coupon_fee do Mercado Pago (parte do vendedor no cupom de
+// campanha do ML, cobrada no pagamento; nao vem no pedido, na tarifa nem na fatura), rateado pelo valor do item.
+// Busca /v1/payments/{id} so para pedido aprovado desde nov/2026 que ainda nao tem o valor (1 chamada por pedido novo);
+// se a busca falhar, o campo fica vazio e a proxima sincronizacao tenta de novo.
+const MP_API="https://api.mercadopago.com", CUPOM_DESDE="2026-11-01";
 function pagamentoPrincipal(payments:any[]){
   if(!payments||!payments.length)return {forma_pagamento:null,parcelas:null,status_detail:null};
   const aprovado=payments.find((p:any)=>p.status==="approved")||payments[0];
@@ -121,6 +126,31 @@ Deno.serve(async(req)=>{
     if(opt&&typeof opt.list_cost==="number"&&typeof opt.cost==="number"){v=Math.max(0,opt.list_cost-opt.cost);}
     shipCache[key]=v;return v;
   }
+  // v13: cupom do vendedor por pedido (so o que ainda nao foi lido)
+  const cupomPedido:Record<string,number>={};
+  { const dataDe=(o:any)=>new Date(new Date(o.date_closed||o.date_created).getTime()-BRT).toISOString().slice(0,10);
+    const cand=ordersRaw.filter((o:any)=>dataDe(o)>=CUPOM_DESDE&&(o.payments||[]).some((p:any)=>p.status==="approved"||p.status==="refunded"));
+    const ids=cand.map((o:any)=>o.id), jaTem=new Set<string>();
+    for(let i=0;i<ids.length;i+=150){
+      const {data}=await supabase.from("ocelot_vendas_itens").select("order_id").eq("conta_id",OCELOT_CONTA).in("order_id",ids.slice(i,i+150)).not("cupom_vendedor","is",null).range(0,9999);
+      for(const r of (data||[]))jaTem.add(String(r.order_id));
+    }
+    const falta=cand.filter((o:any)=>!jaTem.has(String(o.id)));
+    for(let i=0;i<falta.length;i+=8){
+      await Promise.all(falta.slice(i,i+8).map(async(o:any)=>{
+        let soma=0;
+        for(const p of (o.payments||[])){
+          if(p.status!=="approved"&&p.status!=="refunded")continue;
+          const pg=await g(`${MP_API}/v1/payments/${p.id}`,h);
+          if(!pg||!Array.isArray(pg.charges_details))return; // falhou: tenta na proxima
+          for(const c of pg.charges_details)
+            if(c?.name==="coupon_fee"&&c?.accounts?.from==="collector")
+              soma+=Number(c.amounts?.original||0)-Number(c.amounts?.refunded||0);
+        }
+        cupomPedido[String(o.id)]=Math.max(0,soma);
+      }));
+    }
+  }
   let gravados=0,erros=0;
   for(const o of ordersRaw){
     try{
@@ -146,7 +176,9 @@ Deno.serve(async(req)=>{
         const freteItem=(freteTotal!=null)?(freteTotal*share):null;
         const devolvidoItem=devolvidoTotal>0?(devolvidoTotal*share):0;
         const valorLiquido=valorVenda-taxaMl-(freteItem||0)-devolvidoItem;
-        const {error}=await supabase.from("ocelot_vendas_itens").upsert({
+        const extra:Record<string,number>={};
+        if(String(o.id) in cupomPedido)extra.cupom_vendedor=Math.round(cupomPedido[String(o.id)]*share*100)/100;
+        const {error}=await supabase.from("ocelot_vendas_itens").upsert({...extra,
           conta_id:OCELOT_CONTA,order_id:o.id,pack_id:o.pack_id||null,item_id:itemId,titulo:it.item?.title||null,
           quantidade:qtd,preco_unitario:it.unit_price,valor_venda:valorVenda,taxa_ml:taxaMl,frete_vendedor:freteItem,
           valor_devolvido:devolvidoItem,valor_liquido:valorLiquido,status:o.status,data_venda:dataVenda,data_venda_ts:dataRef,

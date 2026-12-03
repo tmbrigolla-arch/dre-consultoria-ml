@@ -1071,10 +1071,12 @@ function ocelotRepasseDados(forn,mes){
       else{if(it.responsavel_cmv!==OCN_FORN_RESP[forn]||!ativo)return;fora=true;}
     }else{if(it.responsavel_cmv!==OCN_FORN_RESP[forn]||!ativo)return;}
     const num=String(it.pack_id||it.order_id)+(fora?'*':'');
-    const g=grupos[num]=grupos[num]||{num:String(it.pack_id||it.order_id),order_id:it.order_id,data:it.data_venda,itens:[],un:0,venda:0,liq:0,rep:0,tx:0,fr:0,imp:0,ads:0,fixo:0,neg:false,fora:fora};
+    const g=grupos[num]=grupos[num]||{num:String(it.pack_id||it.order_id),order_id:it.order_id,data:it.data_venda,itens:[],un:0,venda:0,liq:0,rep:0,tx:0,fr:0,imp:0,ads:0,fixo:0,af:0,neg:false,fora:fora};
     const rep=(reg&&it.cmv_pago_registrado!=null)?Number(it.cmv_pago_registrado):Number(it.cmv_total||0);
     g.itens.push({it:it,rep:rep});g.un+=Number(it.quantidade||0);g.venda+=Number(it.valor_venda||0);g.liq+=Number(it.valor_liquido||0);g.rep+=rep;
     g.tx+=Number(it.taxa_ml||0);g.fr+=Number(it.frete_vendedor||0);g.imp+=Number(it.imposto_valor||0);g.ads+=Number(it.ads_valor||0);g.fixo+=Number(it.custofixo_valor||0);
+    // 03/12/2026: comissao de afiliado da venda sai do repasse (mes ja registrado: repasse e o pago, sem afiliado)
+    if(!(reg&&it.cmv_pago_registrado!=null))g.af+=Number(it.afiliado_valor||0);
     if(it.data_venda<g.data)g.data=it.data_venda;
     if(it.devolucao_com_custo)g.neg=true;
   });});
@@ -1099,6 +1101,7 @@ function ocelotRepasseDados(forn,mes){
       if(it.nao_incluida)sit='Venda de '+dreMesLabel(it.mes_competencia)+' que ficou fora do fechamento registrado — repasse de '+dreBRL(atual)+' a pagar agora';
       else if(it.ml_cobriu)sit='Mediação coberta pelo Mercado Livre — repasse ajustado de '+dreBRL(pago)+' para '+dreBRL(atual);
       else if(it.devolucao_com_custo)sit='Devolvida, com '+dreBRL(-Number(it.valor_liquido||0))+' de frete/tarifa cobrados pelo Mercado Livre — repasse pago '+dreBRL(pago);
+      else if(it.status!=='cancelled'&&it.status!=='partially_refunded'&&Math.abs(Number(it.afiliado_valor||0))>=0.01)sit='Comissão de afiliado ('+dreBRL(Number(it.afiliado_valor))+') cobrada pelo Mercado Livre depois do fechamento — repasse ajustado de '+dreBRL(pago)+' para '+dreBRL(atual);
       else if(it.status==='cancelled'&&dif<0)sit='Devolução sem custo para a Ocelot (o ML estornou tarifa e frete) — o prejuízo de '+dreBRL(-pago)+' descontado no fechamento volta ao fornecedor';
       else if(it.status==='cancelled')sit='Devolvida depois do fechamento (reembolso ao comprador) — repasse pago de '+dreBRL(pago)+' volta';
       else sit='Devolução parcial — repasse ajustado de '+dreBRL(pago)+' para '+dreBRL(atual);
@@ -1187,7 +1190,7 @@ function htmlOcelotRepasseAba(){
   h+='</div>';
   // 3. vendas do mes
   h+='<div style="'+cardSt+'"><div style="padding:10px 12px;font-weight:700;border-bottom:1px solid var(--line)">3. Vendas de '+mesNome.split('/')[0]+' — detalhamento</div>';
-  h+='<div style="padding:6px 12px;font-size:12px;color:var(--muted)">Venda = valor dos produtos pago pelo comprador. Custos = taxa do ML, frete, imposto, Ads e custo fixo. Gestão = parte da Ocelot. Venda − Custos − Gestão = Repasse. Repasse = valor devido ao fornecedor. Linhas com repasse negativo são vendas do mês reembolsadas ao comprador, com custo de frete/tarifa cobrado pelo Mercado Livre.</div>';
+  h+='<div style="padding:6px 12px;font-size:12px;color:var(--muted)">Venda = valor dos produtos pago pelo comprador. Custos = taxa do ML, frete, imposto, Ads, custo fixo e comissão de afiliado (quando a venda veio de afiliado). Gestão = parte da Ocelot. Venda − Custos − Gestão = Repasse. Repasse = valor devido ao fornecedor. Linhas com repasse negativo são vendas do mês reembolsadas ao comprador, com custo de frete/tarifa cobrado pelo Mercado Livre.</div>';
   const _rp=Number((D.repasse_pct_por_mes&&D.repasse_pct_por_mes[mes])||17.5), _novo=mes>='2026-10-01';
   // 07/10/2026: vendas pagas pelo piso de R$ 40/un (pela formula o repasse teria ficado abaixo).
   // Formula = liquido do ML - % do repasse x venda efetiva (so da para mostrar o valor a partir de set/2026).
@@ -1195,12 +1198,12 @@ function htmlOcelotRepasseAba(){
   let nPiso=0,extraPiso=0;
   R.vendas.forEach(function(g){g.itens.forEach(function(x){const pz=pisoDe(x.it);if(pz){nPiso++;if(pz.extra!=null)extraPiso+=pz.extra;}});});
   if(nPiso)h+='<div class="noprint" style="margin:0 12px 8px;padding:8px 12px;border-radius:8px;background:rgba(8,145,178,.12);border:1px solid rgba(8,145,178,.45);font-size:13px"><b>'+nPiso+' item(ns) pagos pelo piso (repasse mínimo do produto ou R$ 40/un)</b>'+(extraPiso?' — pela fórmula o repasse teria ficado abaixo do piso; o piso acrescentou <b>'+dreBRL(extraPiso)+'</b> ao repasse (sai da parte da Ocelot).':'.')+' Linhas destacadas abaixo.</div>';
-  h+='<table class="mcards" style="width:100%;table-layout:auto;border-collapse:collapse;font-size:13px"><tr class="mc-h"><th style="'+th+'">Data</th><th style="'+th+'">N.º da venda</th><th style="'+th+'">Produto</th><th style="'+th+';text-align:right">Un.</th><th style="'+th+';text-align:right">Venda</th><th style="'+th+';text-align:right" title="Taxa do ML, frete, imposto, Ads e custo fixo">Custos</th><th style="'+th+';text-align:right" title="Parte da Ocelot">Gestão</th><th style="'+th+';text-align:right">Repasse</th></tr>';
+  h+='<table class="mcards" style="width:100%;table-layout:auto;border-collapse:collapse;font-size:13px"><tr class="mc-h"><th style="'+th+'">Data</th><th style="'+th+'">N.º da venda</th><th style="'+th+'">Produto</th><th style="'+th+';text-align:right">Un.</th><th style="'+th+';text-align:right">Venda</th><th style="'+th+';text-align:right" title="Taxa do ML, frete, imposto, Ads, custo fixo e afiliado">Custos</th><th style="'+th+';text-align:right" title="Parte da Ocelot">Gestão</th><th style="'+th+';text-align:right">Repasse</th></tr>';
   let tv=0,tl=0,tc=0,tg=0;
   // 18/10/2026 (pedido do Tiago): custos e gestao por venda; venda - custos - gestao = repasse. So na tela:
   // aparecem tambem no documento impresso que vai para o fornecedor.
-  const cus=function(g){return g.tx+g.fr+g.imp+g.ads+g.fixo;}, ges=function(g){return g.liq-g.imp-g.ads-g.fixo-g.rep;};
-  const cusDet=function(g){const l=[['taxa ML',g.tx],['frete',g.fr],['imposto',g.imp],['ads',g.ads],['custo fixo',g.fixo]].filter(function(x){return Math.abs(x[1])>=0.005;});
+  const cus=function(g){return g.tx+g.fr+g.imp+g.ads+g.fixo+g.af;}, ges=function(g){return g.liq-g.imp-g.ads-g.fixo-g.af-g.rep;};
+  const cusDet=function(g){const l=[['taxa ML',g.tx],['frete',g.fr],['imposto',g.imp],['ads',g.ads],['custo fixo',g.fixo],['afiliado',g.af]].filter(function(x){return Math.abs(x[1])>=0.005;});
     return l.length?'<div style="font-size:11px;color:var(--muted);line-height:1.45;font-weight:400">'+l.map(function(x){return x[0]+' '+dreBRL(x[1]);}).join('<br>')+'</div>':'';};
   const tdCG=function(g,b){return '<td data-l="Custos" style="'+tdn+(b?';font-weight:700':'')+'">'+dreBRL(-cus(g))+(b?'':cusDet(g))+'</td><td data-l="Gestão" style="'+tdn+(b?';font-weight:700':'')+'">'+dreBRL(-ges(g))+'</td>';};
   R.vendas.forEach(function(g){
@@ -1456,7 +1459,7 @@ function htmlOcelotSintetica(){
   // --- fatura do ML ---
   const temFatura=!!(F&&!F.erro);
   const parcel=temFatura?Number(F.conciliacao.parcelamento_neutro||0):0;
-  const NOME_AJ={frete_devolucao:'Tarifas de devolução',tarifa_full:'Armazenagem Full',icms_difal:'ICMS DIFAL retido pelo ML',afiliados:'Comissão de afiliados','NAO MAPEADO':'Tarifas ainda não classificadas'};
+  const NOME_AJ={frete_devolucao:'Tarifas de devolução',tarifa_full:'Armazenagem Full',icms_difal:'ICMS DIFAL retido pelo ML',afiliados:'Comissão de afiliados (descontada no repasse do fornecedor da venda)','NAO MAPEADO':'Tarifas ainda não classificadas'};
   let minhaPagina=0;const ajustes=[];
   if(temFatura)(F.custos.detalhe||[]).forEach(function(x){
     if(x.categoria==='tarifa_pagina')minhaPagina+=Number(x.valor||0);

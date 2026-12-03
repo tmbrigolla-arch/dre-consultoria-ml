@@ -64,6 +64,10 @@ const CMV_PISO=40, CMV_TETO=90;
 // VIGENCIA: vale o minimo em vigor na hora da venda (ocelot_repasse_minimo_hist, gravado por trigger): cadastrado ou
 // alterado vale das vendas daquele momento em diante; apagado (valor null) tambem.
 const REPMIN_DESDE="2026-11-01";
+// v36 (03/12/2026, pedido do Tiago): venda cancelada nao leva TARIFA de venda para o fornecedor, desde as vendas de
+// nov/2026 -- o ML sempre estorna a tarifa de cancelamento (BVV*), so que as vezes semanas depois; contar a tarifa
+// antes do estorno deixava a venda negativa no repasse e gerava ida e volta. O frete que ficou cobrado continua.
+const TARIFA_CANC_DESDE="2026-11-01";
 const REPASSE_DESDE="2026-09-01", REPASSE_PADRAO=17.5, REPASSE_SOMA_DESDE="2026-10-01";
 const FRETE79_DESDE="2026-10-01", FRETE_MIN_ITEM=79, PISO_PACOTE_DESDE="2026-10-01", FRETE_REF_PADRAO=11.05;
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,content-type,apikey","Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
@@ -377,7 +381,7 @@ Deno.serve(async(req)=>{
       const cc=custoCancelado[String(v.order_id)];
       const shareP=vendaPorPedido[String(v.order_id)]>0?valorVenda/vendaPorPedido[String(v.order_id)]:1;
       const r2=(x:number)=>Math.round(x*100)/100+0;
-      const tx=cc?r2(cc.tx*shareP):0;
+      const tx=(cc&&mes<TARIFA_CANC_DESDE)?r2(cc.tx*shareP):0;
       const fr=(cc&&!packAtivo[String(v.pack_id||v.order_id)])?r2(cc.fr*shareP):0;
       const custo=r2(tx+fr);
       if(Math.abs(custo)>=0.01){

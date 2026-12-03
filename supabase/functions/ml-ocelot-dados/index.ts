@@ -246,8 +246,33 @@ Deno.serve(async(req)=>{
     for(const r of (pg||[])){cmvPagoMap[String(r.order_id)+"|"+r.item_id]=Number(r.cmv_pago);fornPagoMap[String(r.order_id)+"|"+r.item_id]=r.fornecedor_id;}
     if(!pg||pg.length<1000)break;
   }
+  // v32 (03/12/2026, pedido do Tiago): comissao de AFILIADO (fatura do ML, categoria "afiliados": CVAF e o
+  // estorno BVAF) e custo da venda que a gerou e sai do repasse do fornecedor dono do produto -- nao mais
+  // rateada no custo fixo de todos. A fatura traz order_id e item_id; o ML cobra semanas depois da venda, entao
+  // venda de mes ja pago vira acerto (so_alterados) no fechamento seguinte.
+  const afiliadoRows:any[]=[];
+  { const {data:mc}=await supabase.from("ml_mapa_categoria").select("codigo").eq("categoria","afiliados");
+    const cods=(mc||[]).map((r:any)=>r.codigo);
+    if(cods.length)for(let off=0;off<50000;off+=1000){
+      const {data:af}=await supabase.from("ml_faturamento_detalhe").select("order_id,item_id,valor").eq("conta_id",OCELOT_CONTA).in("detail_sub_type",cods).order("detail_id").range(off,off+999);
+      for(const r of (af||[]))afiliadoRows.push(r);
+      if(!af||af.length<1000)break;
+    } }
+  const afiliadoPorPedido:Record<string,{item_id:string|null,valor:number}[]>={};
+  for(const r of afiliadoRows)(afiliadoPorPedido[String(r.order_id)]=afiliadoPorPedido[String(r.order_id)]||[]).push({item_id:r.item_id||null,valor:Number(r.valor||0)});
   const vendaPorPedido:Record<string,number>={};
   for(const v of vendas)vendaPorPedido[String(v.order_id)]=(vendaPorPedido[String(v.order_id)]||0)+Number(v.valor_venda||0);
+  // afiliado do item: lancamento do mesmo anuncio; lancamento sem anuncio que bata e rateado pelo valor
+  function afiliadoDoItem(v:any):number{
+    const rows=afiliadoPorPedido[String(v.order_id)]; if(!rows)return 0;
+    const itensPed=new Set(vendas.filter((x:any)=>String(x.order_id)===String(v.order_id)).map((x:any)=>String(x.item_id)));
+    let s=0;
+    for(const r of rows){
+      if(r.item_id&&itensPed.has(String(r.item_id))){if(String(r.item_id)===String(v.item_id))s+=r.valor;}
+      else{const tot=vendaPorPedido[String(v.order_id)]||0;s+=tot>0?r.valor*Number(v.valor_venda||0)/tot:r.valor/Math.max(1,itensPed.size);}
+    }
+    return Math.round(s*100)/100;
+  }
   const porPackFrete:Record<string,any[]>={};
   for(const v of vendas){
     const k=String(v.pack_id||v.order_id);
@@ -472,6 +497,16 @@ Deno.serve(async(req)=>{
     }
   }
   for(const v of vendasCalc0)delete v._pisoPacote;
+  // v32: afiliado sai do repasse (CMV) da venda. O resultado da Ocelot nao muda: ela paga o afiliado ao ML
+  // (na DRE, linha "Comissao de afiliados" da fatura) e recupera do fornecedor. Venda cancelada, devolvida ou
+  // com estorno ao fornecedor (repasse zero) nao leva afiliado.
+  for(const v of vendasCalc0){
+    if(v.status==="cancelled"||v.devolucao_com_custo||v.cmv_origem==="estorno_fornecedor"||v.cmv_origem==="formula_devolvido")continue;
+    const af=afiliadoDoItem(v); if(Math.abs(af)<0.005)continue;
+    v.afiliado_valor=af;
+    v.cmv_total=Number(v.cmv_total)-af;
+    v.cmv_unitario=Number(v.quantidade)>0?v.cmv_total/Number(v.quantidade):v.cmv_total;
+  }
   const vendasCalc=vendasCalc0.map((v:any)=>{const kp=String(v.order_id)+"|"+v.item_id;
     return {...v,permalink:permalinkMap[v.item_id]||null,cmv_pago_registrado:(kp in cmvPagoMap)?cmvPagoMap[kp]:null,cmv_pago_fornecedor_id:fornPagoMap[kp]||null};});
   // v21: "cancelado" agora so e o cancelamento SEM custo (oculto); devolucao com custo conta na DRE
@@ -480,7 +515,7 @@ Deno.serve(async(req)=>{
   const porPedido:Record<string,any>={};
   for(const v of vendasCalc){
     const k=String(v.pack_id||v.order_id);
-    if(!porPedido[k])porPedido[k]={order_id:v.order_id,pack_id:v.pack_id,order_ids:[],is_carrinho:false,data_venda:v.data_venda,data_venda_ts:v.data_venda_ts,status:v.status,itens:[],valor_venda:0,taxa_ml:0,frete_vendedor:0,valor_devolvido:0,valor_liquido:0,cmv_total:0,resultado:0,imposto_valor:0,ads_valor:0,custofixo_valor:0,tem_breakdown:false,devolucao_com_custo:false,forma_pagamento:v.forma_pagamento??null,parcelas:v.parcelas??null};
+    if(!porPedido[k])porPedido[k]={order_id:v.order_id,pack_id:v.pack_id,order_ids:[],is_carrinho:false,data_venda:v.data_venda,data_venda_ts:v.data_venda_ts,status:v.status,itens:[],valor_venda:0,taxa_ml:0,frete_vendedor:0,valor_devolvido:0,valor_liquido:0,cmv_total:0,resultado:0,imposto_valor:0,ads_valor:0,custofixo_valor:0,afiliado_valor:0,tem_breakdown:false,devolucao_com_custo:false,forma_pagamento:v.forma_pagamento??null,parcelas:v.parcelas??null};
     const p=porPedido[k];
     p.itens.push(v);
     if(!p.order_ids.includes(v.order_id))p.order_ids.push(v.order_id);
@@ -493,6 +528,7 @@ Deno.serve(async(req)=>{
     p.valor_devolvido+=Number(v.valor_devolvido||0);
     p.valor_liquido+=Number(v.valor_liquido||0);
     p.cmv_total+=Number(v.cmv_total||0);
+    p.afiliado_valor+=Number(v.afiliado_valor||0);
     p.resultado+=Number(v.resultado||0);
     if(v.imposto_valor!=null){p.imposto_valor+=Number(v.imposto_valor||0);p.ads_valor+=Number(v.ads_valor||0);p.custofixo_valor+=Number(v.custofixo_valor||0);p.tem_breakdown=true;}
   }
@@ -547,11 +583,13 @@ Deno.serve(async(req)=>{
       if(v.cmv_pago_registrado==null&&FID[v.responsavel_cmv]&&mesReg.has(FID[v.responsavel_cmv]+"|"+v.mes_competencia)
          &&(v.status!=="cancelled"||v.devolucao_com_custo)&&Math.abs(Number(v.cmv_total||0))>=0.01)v.nao_incluida=true;
     }
-    const itens=vendasCalc.filter((v:any)=>v.nao_incluida||(v.cmv_pago_registrado!=null&&(v.status==="cancelled"||v.ml_cobriu||v.status==="partially_refunded")))
+    // v32: venda ja paga que recebeu comissao de afiliado depois do fechamento (repasse atual menor que o pago)
+    const afDepois=(v:any)=>v.cmv_pago_registrado!=null&&Math.abs(Number(v.afiliado_valor||0))>=0.01&&Math.abs(Number(v.cmv_total||0)-Number(v.cmv_pago_registrado))>=0.01;
+    const itens=vendasCalc.filter((v:any)=>v.nao_incluida||afDepois(v)||(v.cmv_pago_registrado!=null&&(v.status==="cancelled"||v.ml_cobriu||v.status==="partially_refunded")))
       .map((v:any)=>({order_id:v.order_id,pack_id:v.pack_id,item_id:v.item_id,titulo:v.titulo,data_venda:v.data_venda,mes_competencia:v.mes_competencia,
         quantidade:v.quantidade,valor_venda:v.valor_venda,valor_liquido:v.valor_liquido,status:v.status,ml_cobriu:!!v.ml_cobriu,
         devolucao_com_custo:!!v.devolucao_com_custo,cmv_total:v.cmv_total,cmv_pago_registrado:v.cmv_pago_registrado,
-        cmv_pago_fornecedor_id:v.cmv_pago_fornecedor_id,nao_incluida:!!v.nao_incluida,responsavel_cmv:v.responsavel_cmv}));
+        cmv_pago_fornecedor_id:v.cmv_pago_fornecedor_id,nao_incluida:!!v.nao_incluida,responsavel_cmv:v.responsavel_cmv,afiliado_valor:v.afiliado_valor||0}));
     if(escopo){
       const e=escopo,doFid=(r:any)=>r.fornecedor_id===e.fid;
       return json({itens:itens.filter((v:any)=>v.cmv_pago_fornecedor_id?v.cmv_pago_fornecedor_id===e.fid:v.responsavel_cmv===e.cod),de:desde,ate:ateExclusive,

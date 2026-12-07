@@ -2804,7 +2804,7 @@ function htmlExpansaoLinha(l){
           +'<td style="padding:3px 6px;text-align:right">'+ocelotEstoqueCell(a.item_id)+'</td>'
           +'<td style="padding:3px 6px;text-align:right">'+ocelotPrazoCell(a.item_id)+'</td>'
           +'<td style="padding:3px 6px;text-align:right">'+ocelotV30Cell(a.item_id)+'</td>'
-          +'<td style="padding:3px 6px;text-align:right">'+ocelotSugCell(a.item_id)+'</td>'
+          +'<td style="padding:3px 6px;text-align:right">'+ocelotSugCell(a.item_id)+ocelotMinProprioAviso(a.item_id,l)+'</td>'
           +'<td style="padding:3px 6px;text-align:right">'+ocelotPrecoCell(a)+'</td>'
           +'<td style="padding:3px 6px;text-align:right">'+skuInputCell(a)+'</td>'
           +'<td style="padding:3px 6px">'+ocelotRespSelect(a,l.k)+'</td></tr>';
@@ -2961,6 +2961,29 @@ function ocelotMinimoInput(l){
 // 02/11/2026: o valor entra na memoria NA HORA (antes de o servidor responder). Antes, trocar o mes logo
 // depois de digitar redesenhava a tabela com o valor antigo e o campo ficava vazio. No fim do salvamento o
 // campo e o aviso sao procurados de novo pelo id (a tabela pode ter sido redesenhada nesse meio tempo).
+// 07/12/2026 (pedido do Tiago): anuncio dentro de um SKU com repasse minimo PROPRIO (cadastrado quando o anuncio
+// ainda era linha sozinha) passa por cima do minimo do SKU -- e nao aparecia em lugar nenhum. Ex.: MLB5661674408
+// com R$ 0 no anuncio e R$ 65 no SKU 00004: sugerido de R$ 17,90 e piso de pagamento zerado. Mostra o valor
+// proprio embaixo do sugerido, com o botao para voltar a usar o do SKU (apaga o minimo do anuncio).
+function ocelotMinProprioAviso(id,l){
+  if(!l||l.tipo!=='sku')return '';
+  const vA=OCELOT_REPMIN.itens['mlb:'+id]; if(vA==null)return '';
+  const vS=OCELOT_REPMIN.itens['sku:'+l.chave], fmt=function(x){return Number(x).toFixed(2).replace('.',',');};
+  if(vS!=null&&Math.abs(Number(vS)-Number(vA))<0.005)return '';
+  let h='<div id="rmp_'+id+'" style="font-size:10.5px;color:#fbbf24;white-space:nowrap" title="Este anúncio tem repasse mínimo próprio, que vale no lugar do mínimo do SKU (no preço sugerido e no piso do pagamento ao fornecedor).">mín. do anúncio R$ '+fmt(vA)+(vS!=null?' (SKU: R$ '+fmt(vS)+')':'');
+  if(pode('editar_cadastro'))h+=' <button onclick="event.stopPropagation();ocelotMinProprioRemove(\''+id+'\',\''+l.k+'\')" style="font-size:10px;padding:0 6px;border-radius:5px;border:1px solid #fbbf24;background:transparent;color:#fbbf24;cursor:pointer">usar o do SKU</button>';
+  return h+'</div>';
+}
+async function ocelotMinProprioRemove(id,k){
+  const l=OCELOT_LINHAS[k], el=document.getElementById('rmp_'+id);
+  try{
+    const x=await ocelotPrecoPost({acao:'minimo_set',item_id:id,valor:null});
+    if(!x.r.ok||!x.j.ok){if(el)el.textContent=x.j.erro||'não salvou';return;}
+    delete OCELOT_REPMIN.itens['mlb:'+id];
+    if(el)el.remove();
+    if(l)ocelotRepintaSugProduto(l);
+  }catch(e){if(el)el.textContent='erro de rede';}
+}
 function ocelotRepintaSugProduto(l){ // repasse minimo mudou: recalcula a sugestao dos anuncios abertos desse produto
   const ids=l.tipo==='sku'?(l.anuncios||[]).map(function(a){return a.item_id;}):[l.chave];
   ids.forEach(function(id){delete OCELOT_SUG[id];ocelotSugPinta(id);});

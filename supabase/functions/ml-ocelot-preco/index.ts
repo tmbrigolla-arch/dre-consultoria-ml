@@ -1,3 +1,4 @@
+// v5.6 (07/12/2026): promocoesAtivas tenta de novo quando o ML responde 409/429/5xx (409 aparece logo depois de mudar o anuncio).
 // v5.5 (02/11/2026, pedido do Tiago): efetivar aceita forcar_faixa:true -- grava fora da faixa segura (metade a dobro
 //   da tabela) quando a pessoa confirmou na tela, depois de ver o repasse de hoje x o do preco novo. Fica no log
 //   (origem "...+fora_faixa"); no agendamento ("manter") vale ate o cron gravar.
@@ -224,7 +225,7 @@ Deno.serve(async (req) => {
     if (foraFaixa && !forcar)
       return json({ ok: false, erro: `preço fora da faixa segura (preço de tabela atual R$ ${a.tabela.toFixed(2)})` }, 400);
     const sufixo = foraFaixa ? "+fora_faixa" : "";
-    if (promos.erro) return json({ ok: false, erro: `não consegui ler as promoções do anúncio (${promos.erro})` }, 502);
+    if (promos.erro) return json({ ok: false, erro: `não consegui ler as promoções do anúncio (${promos.erro}${promos.erro.startsWith("ML 409") ? " — o ML está processando outra alteração deste anúncio; tente de novo em 1 minuto" : ""})` }, 502);
     const lista = promos.lista || [];
     // v5: em promocao o preco so muda com a escolha explicita da pessoa (a tela pergunta)
     if (lista.length && escolha !== "remover" && escolha !== "manter")
@@ -413,7 +414,13 @@ async function gravarPreco(admin: any, itemId: string, preco: number, a: any, ui
 
 // Promocoes ATIVAS (status started) do anuncio, pela API de promocoes do vendedor (v2).
 async function promocoesAtivas(admin: any, itemId: string): Promise<{ lista?: any[]; erro?: string }> {
-  const r = await ml(admin, OCELOT_CONTA, `/seller-promotions/items/${itemId}?app_version=v2`, { headers: { version: "v2" } });
+  // 07/12/2026: o ML responde 409 (sem corpo) por alguns segundos logo depois de o anuncio mudar (preco, estoque,
+  // SKU...) -- a tela mostrava "nao consegui ler as promocoes (ML 409)". Tenta de novo, igual a 429 e 5xx.
+  let r = await ml(admin, OCELOT_CONTA, `/seller-promotions/items/${itemId}?app_version=v2`, { headers: { version: "v2" } });
+  for (let i = 0; i < 4 && (r.status === 409 || r.status === 429 || r.status >= 500); i++) {
+    await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
+    r = await ml(admin, OCELOT_CONTA, `/seller-promotions/items/${itemId}?app_version=v2`, { headers: { version: "v2" } });
+  }
   if (r.status === 404) return { lista: [] };
   if (!r.ok) return { erro: erroML(r) };
   const lista = (Array.isArray(r.json) ? r.json : []).filter((p: any) => p?.status === "started").map((p: any) => ({

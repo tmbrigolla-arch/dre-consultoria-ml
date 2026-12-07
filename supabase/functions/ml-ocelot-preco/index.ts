@@ -1,3 +1,4 @@
+// v5.7 (07/12/2026): anuncio em revisao (ML 400 "Item status is not allowed") segue sem promocao.
 // v5.6 (07/12/2026): promocoesAtivas tenta de novo quando o ML responde 409/429/5xx (409 aparece logo depois de mudar o anuncio).
 // v5.5 (02/11/2026, pedido do Tiago): efetivar aceita forcar_faixa:true -- grava fora da faixa segura (metade a dobro
 //   da tabela) quando a pessoa confirmou na tela, depois de ver o repasse de hoje x o do preco novo. Fica no log
@@ -422,6 +423,9 @@ async function promocoesAtivas(admin: any, itemId: string): Promise<{ lista?: an
     r = await ml(admin, OCELOT_CONTA, `/seller-promotions/items/${itemId}?app_version=v2`, { headers: { version: "v2" } });
   }
   if (r.status === 404) return { lista: [] };
+  // 07/12/2026: anuncio EM REVISAO (under_review) -- o ML recusa a leitura (400 "Item status is not allowed"). Fora
+  // do ar ele nao vende nem participa de promocao: segue sem promocao (se o ML recusar o preco, a tela mostra o erro dele).
+  if (r.status === 400 && /status is not allowed/i.test(erroML(r))) return { lista: [] };
   if (!r.ok) return { erro: erroML(r) };
   const lista = (Array.isArray(r.json) ? r.json : []).filter((p: any) => p?.status === "started").map((p: any) => ({
     id: p.id ?? null, tipo: p.type ?? null, nome: p.name ?? null,

@@ -2531,7 +2531,7 @@ async function ocelotSalvaPreco(inp,id){
   if(!(novo>0)){alert('Preço inválido.');volta();return;}
   if(ant!=null&&Math.abs(novo-ant)<0.005){volta();return;}
   const v=OCELOT_LIVE.itens[id]||{};
-  const st=document.getElementById('prst_'+id), msg=function(t,c){if(st){st.textContent=t;st.style.color=c||'var(--muted)';}};
+  const st=document.getElementById('prst_'+id), msg=function(t,c){if(st){const _t=ocelotTraduzErroML(t);st.title=_t!==String(t)?String(t):'';st.textContent=_t;st.style.color=c||'var(--muted)';}};
   inp.disabled=true; msg('consultando o ML…');
   try{
     // 1) le ao vivo: preco de tabela, promocao ativa e margem no preco novo
@@ -3038,8 +3038,16 @@ async function salvarApelido(k){
     if(st){st.textContent='salvo';st.style.color='#34d399';setTimeout(function(){if(st.textContent==='salvo')st.textContent='';},3000);}
   }catch(e){if(st){st.textContent='erro de rede';st.style.color='#f87171';}}
 }
+// 07/12/2026: recusas do ML que nao se resolvem no painel, em portugues (o texto cru do ML fica no title).
+function ocelotTraduzErroML(t){
+  t=String(t==null?'':t);
+  if(/price\.not_modifiable/i.test(t)&&/under_review/i.test(t))return 'O ML não deixa mudar o preço: anúncio em revisão e com vendas. Resolva a revisão no Mercado Livre (foto, título ou ficha) e tente de novo.';
+  if(/price\.not_modifiable/i.test(t))return 'O ML não deixa mudar o preço deste anúncio agora (bloqueio do próprio ML).';
+  return t;
+}
 function ocelotMsgSt(el,txt,cor){
   if(!el)return;
+  const _t=ocelotTraduzErroML(txt); if(_t!==String(txt))el.title=String(txt); txt=_t;
   el.textContent=txt; el.style.color=cor||'var(--muted)';
   if(txt==='salvo'||txt==='apagado')setTimeout(function(){if(el.textContent===txt)el.textContent='';},3000);
 }

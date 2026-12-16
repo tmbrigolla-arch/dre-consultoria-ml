@@ -1,5 +1,5 @@
 // deno test supabase/functions/ml-ocelot-alertas-preco/regra_test.ts
-import { aplicarDecisoes, difPct } from "./regra.ts";
+import { aplicarDecisoes, difPct, precisaAumento } from "./regra.ts";
 
 const eq = (a: unknown, b: unknown, msg: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
 const agora = new Date("2026-12-16T20:00:00Z");
@@ -44,4 +44,14 @@ Deno.test("vale a ultima decisao; falhou aparece", () => {
   const r = aplicarDecisoes([al("MLB1", 50, 55)], d, agora);
   eq(r.visiveis.length, 1, "falhou e a ultima: aparece");
   eq((r.visiveis[0].decisao as any).decisao, "falhou", "decisao anexada");
+});
+
+Deno.test("so anuncio ativo que precisa de aumento", () => {
+  const x = (status: string, alerta: string, repasse_formula: number | null) => ({ item_id: "MLB1", status, alerta, repasse_formula });
+  eq(precisaAumento(x("active", "abaixo_minimo", 30)), true, "ativo abaixo do minimo");
+  eq(precisaAumento(x("active", "piso_acima_preco", 30)), true, "ativo com piso acima do preco");
+  eq(precisaAumento(x("inactive", "abaixo_minimo", 30)), false, "inativo");
+  eq(precisaAumento(x("paused", "piso_acionado", null)), false, "pausado");
+  eq(precisaAumento(x("active", "piso_acionado", 45)), false, "preco atual ja paga");
+  eq(precisaAumento(x("active", "piso_acionado", null)), true, "sem formula: tela confere");
 });

@@ -56,3 +56,14 @@ export function aplicarDecisoes(alertas: Alerta[], decisoes: Decisao[], agora: D
   }
   return { visiveis, ocultos };
 }
+
+// 16/12/2026 (pedido do Tiago): a lista de ajuste de preco mostra so anuncio ATIVO que precisa de AUMENTO.
+//   - status diferente de active (pausado, inativo, encerrado): fica fora; volta sozinho quando for reativado;
+//   - piso_acionado com formula calculada: o preco atual ja paga o piso (senao seria abaixo_minimo), entao a sugestao
+//     seria baixar ou manter o preco -- fica fora. Sem formula (sem venda de referencia) continua, e a tela confere
+//     com a sugestao lida no ML.
+export function precisaAumento(a: Alerta): boolean {
+  if (String(a.status ?? "") !== "active") return false;
+  if (a.alerta === "piso_acionado" && n(a.repasse_formula) != null) return false;
+  return true;
+}

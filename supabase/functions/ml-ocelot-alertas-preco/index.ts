@@ -19,7 +19,7 @@
 // POST { acao:"rejeitar", item_id, preco_sugerido? }
 import { adminClient, CORS, exigirUsuario, json } from "../_shared/ocelot.ts";
 import { contextoMargem, sugerirPreco } from "../_shared/ocelot-margem.ts";
-import { aplicarDecisoes, difPct } from "./regra.ts";
+import { aplicarDecisoes, difPct, precisaAumento } from "./regra.ts";
 
 const OCELOT_CONTA = "30fa53d4-60c0-40f6-9832-63b4cb313797";
 const MAX_SUGERIR = 8;
@@ -52,6 +52,9 @@ async function sugestao(admin: any, a: Record<string, any>) {
   const alvo = num(a.piso);
   if (alvo == null || alvo <= 0) return { erro: "anúncio sem piso nem repasse mínimo: não precisa de sugestão" };
   const ctx0 = await contextoMargem(admin, OCELOT_CONTA, a.item_id);
+  // 16/12/2026 (pedido do Tiago): anuncio pausado/inativo no ML nao entra no ajuste de preco (o status do banco vem
+  // da leitura semanal e fica velho; vale o lido agora). Volta para a lista quando for reativado.
+  if (ctx0.status && ctx0.status !== "active") return { inativo: true, status: ctx0.status, erro: `anúncio ${ctx0.status} no ML` };
   // abaixo de R$ 79 o Cadastro usa um frete de referencia fixo (R$ 11,05); aqui vale o frete real das vendas deste
   // anuncio (frete_ref do alerta, mediana das vendas de 1 unidade abaixo de R$ 79), quando o alerta tem. De R$ 79 para
   // cima fica o frete gratis lido no ML para o anuncio.
@@ -113,7 +116,7 @@ Deno.serve(async (req) => {
     const desde = new Date(Date.now() - 60 * 86400000).toISOString();
     const { data: dec } = await admin.from("ocelot_alertas_decisao").select("item_id, decisao, criado_em, dif_pct, detalhe")
       .eq("conta_id", OCELOT_CONTA).gte("criado_em", desde).order("criado_em", { ascending: false }).limit(2000);
-    const { visiveis, ocultos } = aplicarDecisoes(lista as any, (dec || []) as any, new Date());
+    const { visiveis, ocultos } = aplicarDecisoes((lista as any[]).filter(precisaAumento), (dec || []) as any, new Date());
     const conta = (t: string) => visiveis.filter((a) => a.alerta === t).length;
     const cobriu = visiveis.reduce((s, a) => s + Number(a.cobriu_7d || 0), 0);
     return json({
@@ -160,6 +163,7 @@ Deno.serve(async (req) => {
     if (!a) return json({ ok: false, mudou: true, erro: "o anúncio não está mais em alerta; atualize a tela" }, 409);
     // confere de novo, antes de mudar: preco no ML e sugestao (tarifa, frete, piso podem ter mudado)
     const s: any = await sugestao(admin, a);
+    if (s.inativo) return json({ ok: false, mudou: true, sugestao: s, erro: "anúncio pausado ou inativo no ML: reative para ajustar o preço; nada foi alterado" }, 409);
     if (s.erro) return json({ ok: false, erro: s.erro }, 502);
     if (s.ja_paga) return json({ ok: false, mudou: true, sugestao: s, erro: "o preço atual já paga o piso pela fórmula; nada foi alterado" }, 409);
     if (s.preco_base == null || Math.abs(s.preco_base - base) >= 0.01)

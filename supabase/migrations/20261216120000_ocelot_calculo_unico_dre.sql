@@ -4,10 +4,11 @@
 --     colunas que a tela precisa para explicar cada venda (formula, minimo, piso, compensacao, cupom, % do mes...).
 --     ml-ocelot-dados v41 passa a ler daqui em vez de refazer a conta em TypeScript; ocelot_vendas_calc vira um
 --     atalho para ela, entao Repasse, DRE por venda, Vendas a entregar e fechamento usam o mesmo numero.
--- (2) devolucao parcial, desde as vendas de dez/2026: o fornecedor recebe a formula sobre o que sobrou da venda
+-- (2) devolucao parcial, desde as vendas de nov/2026: o fornecedor recebe a formula sobre o que sobrou da venda
 --     (liquido do ML depois da devolucao, ja com a taxa e o frete que o ML devolveu, - repasse_pct% do valor que ficou),
 --     sem minimo/piso. O custo da devolucao sai do fornecedor: se passar do que sobrou, o repasse fica negativo, como
---     na venda cancelada com custo. Antes o repasse positivo da venda ia a zero. Vendas ate nov/2026 nao mudam aqui.
+--     na venda cancelada com custo. Antes o repasse positivo da venda ia a zero. Vendas ate out/2026 nao mudam aqui.
+--     Anuncio com piso 0 no cadastro e anuncio sem piso: nao entra como sobra na compensacao do minimo (dez/2026).
 -- (3) dre_ocelot passa a ler o repasse (e tarifa, frete, liquido) da regra atual; antes lia cmv_total da tabela de
 --     vendas, que nao e mais gravado desde set/2026, e mostrava repasse zero.
 
@@ -46,19 +47,19 @@ fx as (
    group by fxd.k, fxd.net
 ),
 tep as (
-  -- taxa de venda que o ML devolveu (BVV*) nas devolucoes parciais desde dez/2026
+  -- taxa de venda que o ML devolveu (BVV*) nas devolucoes parciais desde nov/2026
   select d.order_id, -sum(d.valor) as te
     from ml_faturamento_detalhe d
     join ml_mapa_categoria m on m.codigo = d.detail_sub_type and m.categoria = 'taxa_ml'
    where d.conta_id = p_conta and d.valor < 0
      and d.order_id in (select i.order_id from ocelot_vendas_itens i
                          where i.conta_id = p_conta and i.status = 'partially_refunded'
-                           and i.data_venda >= date '2026-12-01')
+                           and i.data_venda >= date '2026-11-01')
    group by d.order_id
 ),
 v0 as (
   select x.*,
-         case when x.status = 'partially_refunded' and x.data_venda >= date '2026-12-01'
+         case when x.status = 'partially_refunded' and x.data_venda >= date '2026-11-01'
               then coalesce(tep.te, 0) else 0 end as te,
          x.frete_vendedor * coalesce(fx.fator, 1) as fv_aj,
          x.valor_liquido + coalesce(x.frete_vendedor, 0) * (1 - coalesce(fx.fator, 1)) as vl_aj,
@@ -301,17 +302,17 @@ venda5 as (
     from venda4c
 ),
 venda6 as (
-  -- devolucao parcial (Miguel/Alan): ate nov/2026 o repasse positivo da venda ia a zero; desde dez/2026 o fornecedor
+  -- devolucao parcial (Miguel/Alan): ate out/2026 o repasse positivo da venda ia a zero; desde nov/2026 o fornecedor
   -- recebe a formula sobre o que sobrou: liquido depois da devolucao (com a taxa e o frete que o ML devolveu) menos
   -- repasse_pct% do valor que ficou, sem minimo. Se o custo da devolucao passar do que sobrou, o fornecedor arca com
   -- a diferenca (valor negativo), como na venda cancelada com custo.
   select venda5.*,
-         case when st = 'partially_refunded' and resp in ('miguel', 'alan') and mes >= date '2026-12-01'
+         case when st = 'partially_refunded' and resp in ('miguel', 'alan') and mes >= date '2026-11-01'
                    and custo_manual is null and repasse_pct is not null
                 then liq - efetivo * repasse_pct / 100.0
               when st = 'partially_refunded' and resp in ('miguel', 'alan') and cmv0 > 0 then 0
               else cmv0 end as cmv_f,
-         case when st = 'partially_refunded' and resp in ('miguel', 'alan') and mes >= date '2026-12-01'
+         case when st = 'partially_refunded' and resp in ('miguel', 'alan') and mes >= date '2026-11-01'
                    and custo_manual is null and repasse_pct is not null
                 then 'devolucao_parcial'
               when st = 'partially_refunded' and resp in ('miguel', 'alan') and cmv0 > 0 then 'estorno_fornecedor'
@@ -319,9 +320,10 @@ venda6 as (
     from venda5
 ),
 venda7 as (
+  -- piso 0 no cadastro = anuncio sem piso: nao entra como sobra na compensacao do minimo
   select venda6.*,
          case when origem_f = 'formula_piso' then cmv_f - cmv_bruto else 0 end as perda_c,
-         case when origem_f = 'formula' and piso_un is not null and custo_manual is null and efetivo > 0
+         case when origem_f = 'formula' and piso_un > 0 and custo_manual is null and efetivo > 0
                    and unit_bruto > piso_un
               then greatest(0, cmv_f - piso_un * (case when quantidade > 0 then quantidade else 1 end)) else 0 end as exc_c,
          (mes >= date '2026-12-01' and resp in ('miguel', 'alan') and origem_f in ('formula', 'formula_piso')

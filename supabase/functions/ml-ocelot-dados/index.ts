@@ -86,7 +86,7 @@ const COD_FORN:Record<string,string>={[MIGUEL_ID]:"miguel",[ALAN_ID]:"alan",[TIA
 // (v20 a v40) existiam duas vezes, aqui e em ocelot_vendas_calc no banco, e precisavam ser mantidas iguais a mao. Agora
 // so o banco calcula (ocelot_vendas_calc_det, que traz tambem as colunas de explicacao que a tela usa) e esta funcao
 // so le. Os % do mes vem de ocelot_pct_mes / ocelot_repasse_pct. A resposta tem os mesmos campos de antes, menos
-// cmv_original (devolucao com custo), que a tela nao usava. Devolucao parcial desde dez/2026: ver a migration
+// cmv_original (devolucao com custo), que a tela nao usava. Devolucao parcial desde nov/2026: ver a migration
 // 20261216120000_ocelot_calculo_unico_dre.sql.
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,content-type,apikey","Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
 function json(o:unknown,s=200){return new Response(JSON.stringify(o),{status:s,headers:{...cors,"Content-Type":"application/json"}});}

@@ -9,7 +9,6 @@ const TIAGO_ID="91c31303-ab54-43c0-9b36-88b7bd8d5c54";
 //  - quem nao tem "ocelot" (DRE) mas tem "ocelot_repasse" e esta em ocelot_usuario_fornecedor (Miguel, Alan) recebe
 //    so o necessario para a aba Repasse, e so do proprio fornecedor: nada de DRE, custo fixo, outros fornecedores.
 const COD_FORN:Record<string,string>={[MIGUEL_ID]:"miguel",[ALAN_ID]:"alan",[TIAGO_ID]:"ocelot"};
-const CMV_PISO=40, CMV_TETO=90;
 // v20 (04/10/2026): regra de repasse ao fornecedor igual a planilha do Tiago.
 // A partir de 2026-09 (ou em qualquer mes com ocelot_parametros.repasse_pct preenchido), item sem
 // custo cadastrado usa: CMV = liquido do ML - repasse_pct% x receita (17,5%), piso R$40 por unidade
@@ -63,23 +62,19 @@ const CMV_PISO=40, CMV_TETO=90;
 // formula com a soma dos pisos de cada item. Item pago pelo piso traz piso_unitario. Mesma regra em ocelot_vendas_calc.
 // VIGENCIA: vale o minimo em vigor na hora da venda (ocelot_repasse_minimo_hist, gravado por trigger): cadastrado ou
 // alterado vale das vendas daquele momento em diante; apagado (valor null) tambem.
-const REPMIN_DESDE="2026-11-01";
 // v36 (03/12/2026, pedido do Tiago): venda cancelada nao leva TARIFA de venda para o fornecedor, desde as vendas de
 // nov/2026 -- o ML sempre estorna a tarifa de cancelamento (BVV*), so que as vezes semanas depois; contar a tarifa
 // antes do estorno deixava a venda negativa no repasse e gerava ida e volta. O frete que ficou cobrado continua.
-const TARIFA_CANC_DESDE="2026-11-01";
 // v37 (03/12/2026, pedido do Tiago): minimo cadastrado no ANUNCIO vale antes do minimo do SKU (anuncios diferentes com
 // o mesmo SKU no ML herdavam o minimo errado). Valor 0 = sem minimo.
 // v38 (03/12/2026, pedido do Tiago), vendas desde nov/2026: (1) frete ESTORNADO pelo ML em venda ativa (BXDE na fatura)
 // sai do frete da venda -- vale o liquido da fatura (CXDE + BXDE); (2) frete de DEVOLUCAO (CXDED/BXDED) vai para o
 // fornecedor na venda cancelada, junto do frete; se o ML estornar depois, o ajuste do fechamento devolve. Mesma regra
 // em ocelot_vendas_calc (e o frete de devolucao sai das tarifas da conta em ocelot_base_fechamento).
-const FRETE_FATURA_DESDE="2026-11-01";
 // v39 (03/12/2026, pedido do Tiago): CUPOM do vendedor (coupon_fee do Mercado Pago, parte da Ocelot no cupom de
 // campanha do ML; nao vem na fatura nem na tarifa do pedido) entra como custo da venda desde nov/2026: soma na tarifa
 // e sai do liquido, entao reduz o repasse do fornecedor (como desconto de promocao; o piso do produto continua valendo).
 // Gravado por ml-ocelot-vendas v13 em ocelot_vendas_itens.cupom_vendedor. Mesma regra em ocelot_vendas_calc.
-const CUPOM_DESDE="2026-11-01";
 // v40 (03/12/2026, pedido do Tiago): COMPENSACAO DO MINIMO, desde as vendas de dez/2026, por fornecedor (Miguel/Alan) e mes.
 // O minimo continua garantido em cada venda, mas o que a Ocelot banca de piso (minimo - formula, nas vendas pagas pelo
 // minimo) e abatido do que o fornecedor recebeu ACIMA do minimo nas outras vendas do mes (formula - minimo), ate o limite
@@ -87,19 +82,15 @@ const CUPOM_DESDE="2026-11-01";
 // com minimo. O abatimento e rateado entre as vendas acima do minimo, proporcional ao excedente de cada uma (nenhuma
 // fica abaixo do proprio minimo). So calcula com o mes inteiro carregado. Cada item traz minimo_unitario (minimo em vigor,
 // cadastrado ou o piso de R$ 40), formula_total e compensacao_minimo. Mesma regra em ocelot_vendas_calc.
-const COMP_MIN_DESDE="2026-12-01";
-const REPASSE_DESDE="2026-09-01", REPASSE_PADRAO=17.5, REPASSE_SOMA_DESDE="2026-10-01";
-const FRETE79_DESDE="2026-10-01", FRETE_MIN_ITEM=79, PISO_PACOTE_DESDE="2026-10-01", FRETE_REF_PADRAO=11.05;
+// v41 (16/12/2026, pedido do Tiago: "corrija a tela duplicada mas nao perca nenhuma informacao"): as regras acima
+// (v20 a v40) existiam duas vezes, aqui e em ocelot_vendas_calc no banco, e precisavam ser mantidas iguais a mao. Agora
+// so o banco calcula (ocelot_vendas_calc_det, que traz tambem as colunas de explicacao que a tela usa) e esta funcao
+// so le. Os % do mes vem de ocelot_pct_mes / ocelot_repasse_pct. A resposta tem os mesmos campos de antes, menos
+// cmv_original (devolucao com custo), que a tela nao usava. Devolucao parcial desde dez/2026: ver a migration
+// 20261216120000_ocelot_calculo_unico_dre.sql.
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,content-type,apikey","Access-Control-Allow-Methods":"GET,POST,OPTIONS"};
 function json(o:unknown,s=200){return new Response(JSON.stringify(o),{status:s,headers:{...cors,"Content-Type":"application/json"}});}
-function r2g(x:number){return Math.round(x*100)/100+0;}
 function mesDe(dataVenda:string){return dataVenda.slice(0,7)+"-01";}
-function elegivelPisoTeto(titulo:string,fidFornecedor:string|null|undefined){
-  const t=(titulo||"").toLowerCase();
-  if(fidFornecedor===MIGUEL_ID)return t.indexOf("cuba")!==-1;
-  if(fidFornecedor===ALAN_ID)return t.indexOf("balan")!==-1;
-  return false;
-}
 // v20: mesma precedencia da planilha -- pochete/copo termico (Ocelot) primeiro, depois Miguel
 // (concreto), depois Alan (madeira). "banco" e "bau" passaram a ser do Alan.
 function classifyResponsavel(titulo:string):string|null{
@@ -151,15 +142,6 @@ Deno.serve(async(req)=>{
   const {data:parametros}=await supabase.from("ocelot_parametros").select("*").eq("conta_id",OCELOT_CONTA).order("mes_competencia",{ascending:false});
   const {data:mesesRows}=await supabase.from("ocelot_vendas_itens").select("data_venda").eq("conta_id",OCELOT_CONTA);
   const mesesDisponiveis=Array.from(new Set((mesesRows||[]).map((r:any)=>mesDe(r.data_venda)))).sort().reverse();
-  const {data:minimosRows}=await supabase.from("ocelot_repasse_minimo_hist").select("tipo,chave,valor,vigente_desde,id").eq("conta_id",OCELOT_CONTA).order("vigente_desde",{ascending:true}).order("id",{ascending:true}).limit(20000);
-  const minimoHist:Record<string,{t:number,v:number|null}[]>={};
-  for(const r of (minimosRows||[]))(minimoHist[r.tipo+"|"+r.chave]=minimoHist[r.tipo+"|"+r.chave]||[]).push({t:Date.parse(r.vigente_desde),v:r.valor==null?null:Number(r.valor)});
-  // minimo em vigor no instante t (ultima alteracao ate t); undefined = nada vigente
-  const minimoEm=(tipo:string,chave:string|null,t:number):number|undefined=>{
-    const h=chave?minimoHist[tipo+"|"+chave]:undefined; if(!h)return undefined;
-    let v:number|null|undefined=undefined; for(const x of h){if(x.t<=t)v=x.v;else break;}
-    return v==null?undefined:v;
-  };
   const {data:mapaFornecedor}=await supabase.from("ocelot_item_fornecedor").select("item_id,fornecedor_id").eq("conta_id",OCELOT_CONTA);
   const fornecedorPorItem:Record<string,string|null>={};
   for(const m of (mapaFornecedor||[]))fornecedorPorItem[m.item_id]=m.fornecedor_id;
@@ -225,68 +207,21 @@ Deno.serve(async(req)=>{
   }).sort((a:any,b:any)=>(b.unid-a.unid)||String(a.sku).localeCompare(String(b.sku)));
   const itensSemSku=Object.keys(semSkuMap).map((k)=>semSkuMap[k]).filter((x:any)=>x.unid>0)
     .sort((a:any,b:any)=>b.unid-a.unid);
-  const custoSkuMap:Record<string,number>={};
-  const custoMlbMap:Record<string,number>={};
-  for(const c of (custos||[])){
-    if(c.sku)custoSkuMap[c.sku+"|"+c.mes_competencia]=Number(c.custo_unitario);
-    else if(c.item_id)custoMlbMap[c.item_id+"|"+c.mes_competencia]=Number(c.custo_unitario);
-  }
   const paramMap:Record<string,any>={};
   for(const p of (parametros||[]))paramMap[p.mes_competencia]=p;
   const vendas=vendasTodas||[];
-  // v23: mediacao coberta pelo ML (bpp_covered) = venda normal
-  for(const v of vendas){
-    if(v.status==="cancelled"&&v.pagamento_status_detail==="bpp_covered"){
-      v.status="paid";v.ml_cobriu=true;v.valor_devolvido=0;
-      v.valor_liquido=Number(v.valor_venda||0)-Number(v.taxa_ml||0)-Number(v.frete_vendedor||0);
-    }
-  }
-  const {data:mapaCat}=await supabase.from("ml_mapa_categoria").select("codigo,categoria");
-  const catDe:Record<string,string>={};
-  for(const m of (mapaCat||[]))catDe[m.codigo]=m.categoria;
-  // v38: frete estornado pelo ML (BXDE) em pacote/pedido com venda desde nov/2026: frete = liquido da fatura
-  { const freteKey:Record<string,number>={}, porKeyOrd:Record<string,Record<string,number>>={};
-    for(const v of vendas){
-      if(mesDe(String(v.data_venda))<FRETE_FATURA_DESDE)continue;
-      const k=String(v.pack_id||v.order_id), o=String(v.order_id);
-      (porKeyOrd[k]=porKeyOrd[k]||{})[o]=(porKeyOrd[k][o]||0)+Number(v.frete_vendedor||0);
-    }
-    const ordK:Record<string,string>={};
-    for(const k in porKeyOrd)for(const o in porKeyOrd[k])ordK[o]=k;
-    const ids=Object.keys(ordK), net:Record<string,number>={}, temEst:Record<string,boolean>={};
-    for(let i=0;i<ids.length;i+=150){
-      const {data:fat}=await supabase.from("ml_faturamento_detalhe").select("order_id,detail_sub_type,valor").eq("conta_id",OCELOT_CONTA).in("order_id",ids.slice(i,i+150)).range(0,9999);
-      for(const d of (fat||[])){
-        if(catDe[d.detail_sub_type]!=="frete")continue;
-        const k=ordK[String(d.order_id)];net[k]=(net[k]||0)+Number(d.valor||0);if(Number(d.valor)<0)temEst[k]=true;
-      }
-    }
-    for(const k in temEst){const tot=Math.max(...Object.values(porKeyOrd[k]));freteKey[k]=tot>0?Math.min(1,Math.max(0,net[k])/tot):1;}
-    for(const v of vendas){
-      const f=freteKey[String(v.pack_id||v.order_id)];
-      if(f==null||f>=1||mesDe(String(v.data_venda))<FRETE_FATURA_DESDE)continue;
-      const fr=Number(v.frete_vendedor||0);
-      v.frete_vendedor=fr*f;v.valor_liquido=Number(v.valor_liquido||0)+fr*(1-f);v.frete_estornado_ml=r2g(fr*(1-f));
-    }
-  }
-  // v21: pacotes com pelo menos um item ativo (o frete do pacote fica nos itens ativos)
-  const packAtivo:Record<string,boolean>={};
-  for(const v of vendas)if(v.status!=="cancelled")packAtivo[String(v.pack_id||v.order_id)]=true;
-  // v21: custo que ficou na fatura do ML para cada pedido cancelado (taxa de venda + frete)
-  const custoCancelado:Record<string,{tx:number,fr:number,fd:number}>={};
-  const idsCanc=Array.from(new Set(vendas.filter((v:any)=>v.status==="cancelled").map((v:any)=>String(v.order_id))));
-  if(idsCanc.length){
-    for(let i=0;i<idsCanc.length;i+=150){
-      const lote=idsCanc.slice(i,i+150);
-      const {data:fat}=await supabase.from("ml_faturamento_detalhe").select("order_id,detail_sub_type,valor").eq("conta_id",OCELOT_CONTA).in("order_id",lote).range(0,9999);
-      for(const d of (fat||[])){
-        const cat=catDe[d.detail_sub_type];
-        if(cat!=="taxa_ml"&&cat!=="frete"&&cat!=="frete_devolucao")continue;
-        const k=String(d.order_id);
-        if(!custoCancelado[k])custoCancelado[k]={tx:0,fr:0,fd:0};
-        if(cat==="taxa_ml")custoCancelado[k].tx+=Number(d.valor||0);else if(cat==="frete")custoCancelado[k].fr+=Number(d.valor||0);else custoCancelado[k].fd+=Number(d.valor||0);
-      }
-    }
+  // v41: o calculo de cada venda (frete do pacote, cupom, frete estornado, custo de devolucao, repasse pela formula,
+  // minimo/piso, piso por pacote, compensacao do minimo, devolucao parcial) vem do banco: ocelot_vendas_calc_det, a mesma
+  // funcao que o fechamento e a DRE usam. Esta funcao nao recalcula mais nada; so junta com os dados da venda
+  // (forma de pagamento, permalink, o que foi pago no fechamento) e soma.
+  const fimPeriodo=ateExclusive?new Date(Date.parse(ateExclusive+"T00:00:00Z")-86400000).toISOString().slice(0,10):"2999-12-31";
+  const calcRows:any[]=[];
+  for(let off=0;off<50000;off+=1000){ // PostgREST entrega no maximo 1000 linhas por chamada
+    const {data:pg,error:errCalc}=await supabase.rpc("ocelot_vendas_calc_det",{p_conta:OCELOT_CONTA,p_de:desde,p_ate:fimPeriodo})
+      .order("data_venda_ts",{ascending:false}).order("order_id").order("item_id").range(off,off+999);
+    if(errCalc)return json({error:"calculo das vendas: "+errCalc.message},500);
+    for(const r of (pg||[]))calcRows.push(r);
+    if(!pg||pg.length<1000)break;
   }
   // v23/v24: CMV que ficou registrado como pago (snapshot do fechamento), por venda
   const cmvPagoMap:Record<string,number>={};
@@ -296,269 +231,46 @@ Deno.serve(async(req)=>{
     for(const r of (pg||[])){cmvPagoMap[String(r.order_id)+"|"+r.item_id]=Number(r.cmv_pago);fornPagoMap[String(r.order_id)+"|"+r.item_id]=r.fornecedor_id;}
     if(!pg||pg.length<1000)break;
   }
-  const vendaPorPedido:Record<string,number>={};
-  for(const v of vendas)vendaPorPedido[String(v.order_id)]=(vendaPorPedido[String(v.order_id)]||0)+Number(v.valor_venda||0);
-  const porPackFrete:Record<string,any[]>={};
-  for(const v of vendas){
-    const k=String(v.pack_id||v.order_id);
-    (porPackFrete[k]=porPackFrete[k]||[]).push(v);
-  }
-  // v28: pacotes (desde out/2026) com itens de R$ 79 ou mais E itens abaixo: os abaixo levam o frete de referencia
-  const pacotes79:Record<string,boolean>={};
-  const idsRef=new Set<string>();
-  for(const k in porPackFrete){
-    const itensPack=porPackFrete[k];
-    if(new Set(itensPack.map((it:any)=>String(it.order_id))).size<=1)continue;
-    const ativos=itensPack.filter((it:any)=>it.status!=="cancelled");
-    if(!ativos.length||mesDe(String(itensPack[0].data_venda))<FRETE79_DESDE)continue;
-    const n79=ativos.filter((it:any)=>Number(it.valor_venda||0)>=FRETE_MIN_ITEM).length;
-    if(n79>0&&n79<ativos.length){pacotes79[k]=true;for(const it of ativos)if(Number(it.valor_venda||0)<FRETE_MIN_ITEM)idsRef.add(String(it.item_id));}
-  }
-  const candRef:any[]=[], ordensPorPack:Record<string,Set<string>>={};
-  const listaRef=Array.from(idsRef);
-  for(let i=0;i<listaRef.length;i+=150){
-    const {data:c}=await supabase.from("ocelot_vendas_itens").select("order_id,pack_id,item_id,data_venda_ts,frete_vendedor").eq("conta_id",OCELOT_CONTA).in("item_id",listaRef.slice(i,i+150)).neq("status","cancelled").gt("frete_vendedor",0).range(0,9999);
-    for(const r of (c||[]))candRef.push(r);
-  }
-  const packsCand=Array.from(new Set(candRef.filter((r:any)=>r.pack_id!=null).map((r:any)=>String(r.pack_id))));
-  for(let i=0;i<packsCand.length;i+=150){
-    const {data:pm}=await supabase.from("ocelot_vendas_itens").select("order_id,pack_id").eq("conta_id",OCELOT_CONTA).in("pack_id",packsCand.slice(i,i+150)).range(0,9999);
-    for(const r of (pm||[])){const pk=String(r.pack_id);(ordensPorPack[pk]=ordensPorPack[pk]||new Set()).add(String(r.order_id));}
-  }
-  candRef.sort((a:any,b:any)=>new Date(b.data_venda_ts).getTime()-new Date(a.data_venda_ts).getTime());
-  function freteRef(it:any):number{
-    const t=new Date(it.data_venda_ts).getTime();
-    for(const r of candRef){
-      if(String(r.item_id)!==String(it.item_id)||new Date(r.data_venda_ts).getTime()>=t)continue;
-      if(r.pack_id!=null&&(ordensPorPack[String(r.pack_id)]?.size||0)>1)continue; // nao foi venda avulsa
-      return Number(r.frete_vendedor);
-    }
-    return FRETE_REF_PADRAO;
-  }
-  for(const k in porPackFrete){
-    const itensPack=porPackFrete[k];
-    const orderIdsUnicos=new Set(itensPack.map((it:any)=>String(it.order_id)));
-    if(orderIdsUnicos.size<=1)continue;
-    const freteTotalPacote=Number(itensPack[0].frete_vendedor||0);
-    const ativos=itensPack.filter((it:any)=>it.status!=="cancelled");
-    if(pacotes79[k]){
-      // v28: abaixo de R$ 79 leva o frete de referencia; o resto vai para os de R$ 79 ou mais, pelo valor
-      const refs=new Map<any,number>();
-      for(const it of ativos)if(Number(it.valor_venda||0)<FRETE_MIN_ITEM)refs.set(it,freteRef(it));
-      let somaRef=0;refs.forEach((v)=>{somaRef+=v;});
-      const venda79=ativos.filter((it:any)=>Number(it.valor_venda||0)>=FRETE_MIN_ITEM).reduce((s:number,it:any)=>s+Number(it.valor_venda||0),0);
-      for(const it of ativos){
-        let freteItem:number;
-        if(refs.has(it))freteItem=(somaRef>=freteTotalPacote&&somaRef>0)?freteTotalPacote*refs.get(it)!/somaRef:refs.get(it)!;
-        else freteItem=venda79>0?Math.max(0,freteTotalPacote-somaRef)*Number(it.valor_venda||0)/venda79:0;
-        it.frete_vendedor=freteItem;
-        it.valor_liquido=Number(it.valor_venda||0)-Number(it.taxa_ml||0)-freteItem-Number(it.valor_devolvido||0);
-      }
-      continue;
-    }
-    const base=ativos.length?ativos:itensPack;
-    const somaVendaPacote=base.reduce((s:number,it:any)=>s+Number(it.valor_venda||0),0);
-    for(const it of itensPack){
-      if(ativos.length&&it.status==="cancelled")continue;
-      const share=somaVendaPacote>0?Number(it.valor_venda||0)/somaVendaPacote:1/base.length;
-      const freteItem=freteTotalPacote*share;
-      it.frete_vendedor=freteItem;
-      it.valor_liquido=Number(it.valor_venda||0)-Number(it.taxa_ml||0)-freteItem-Number(it.valor_devolvido||0);
-    }
-  }
-  // v39: cupom do vendedor (depois do rateio do frete, que recalcula o liquido dos pacotes)
-  for(const v of vendas){
-    const c=Number(v.cupom_vendedor||0);
-    if(v.status==="cancelled"||!(c>0)||mesDe(String(v.data_venda))<CUPOM_DESDE)continue;
-    v.taxa_ml=Number(v.taxa_ml||0)+c;v.valor_liquido=Number(v.valor_liquido||0)-c;v.cupom_ml=r2g(c);
-  }
-  const mesesPresentes=new Set<string>();
-  for(const v of (vendasTodas||[]))mesesPresentes.add(mesDe(v.data_venda));
-  const {data:snapsAll}=await supabase.from("snapshots").select("periodo_inicio,periodo_fim,tacos,granularidade").eq("conta_id",OCELOT_CONTA).not("tacos","is",null).order("periodo_fim",{ascending:false}).limit(40);
+  const brutoPorChave:Record<string,any>={};
+  for(const v of vendas)brutoPorChave[String(v.order_id)+"|"+v.item_id]=v;
+  const n=(x:any)=>Number(x||0);
+  const vendasCalc=calcRows.map((c:any)=>{
+    const kp=String(c.order_id)+"|"+c.item_id, v=brutoPorChave[kp]||{};
+    const cancSemCusto=c.categoria==="cancelada";
+    return {...v,order_id:c.order_id,pack_id:c.pack_id,item_id:c.item_id,titulo:c.titulo,data_venda:c.data_venda,data_venda_ts:c.data_venda_ts,
+      status:c.status,quantidade:c.quantidade,valor_venda:n(c.receita),taxa_ml:n(c.taxa_ml),frete_vendedor:n(c.frete),
+      valor_devolvido:n(c.devolvido),valor_liquido:n(c.liquido),sku:c.sku,cmv_chave:c.cmv_chave,mes_competencia:mesDe(String(c.data_venda)),
+      cmv_origem:c.cmv_origem,cmv_unitario:n(c.cmv_unitario),cmv_total:n(c.cmv),resultado:n(c.resultado),
+      ads_pct_usado:c.ads_pct_usado==null?null:Number(c.ads_pct_usado),
+      imposto_valor:cancSemCusto?null:n(c.imposto),ads_valor:cancSemCusto?null:n(c.ads),custofixo_valor:cancSemCusto?null:n(c.custo_fixo),
+      responsavel_cmv:c.responsavel_cmv,ml_cobriu:c.ml_cobriu?true:undefined,
+      piso_unitario:c.piso_unitario==null?null:Number(c.piso_unitario),minimo_unitario:c.minimo_unitario==null?null:Number(c.minimo_unitario),
+      formula_total:c.formula_total==null?null:Number(c.formula_total),
+      compensacao_minimo:n(c.compensacao_minimo)>0?Number(c.compensacao_minimo):undefined,
+      cupom_ml:n(c.cupom_ml)>0?Number(c.cupom_ml):undefined,
+      frete_estornado_ml:n(c.frete_estornado_ml)>0?Number(c.frete_estornado_ml):undefined,
+      devolucao_com_custo:c.devolucao_com_custo?true:undefined,
+      permalink:permalinkMap[c.item_id]||null,cmv_pago_registrado:(kp in cmvPagoMap)?cmvPagoMap[kp]:null,cmv_pago_fornecedor_id:fornPagoMap[kp]||null};
+  });
+  // % do mes (Ads/TACoS, custo fixo e repasse): os mesmos do banco (ocelot_pct_mes / ocelot_repasse_pct)
+  const mesesPresentes=Array.from(new Set(vendasCalc.map((v:any)=>String(v.mes_competencia)))).sort();
   const tacosPctMap:Record<string,number>={};
   const tacosFonteMap:Record<string,string>={};
-  // v26: ultimo mes fechado (com % gravados) antes de um mes
-  function ultimoFechadoAntes(mes:string):any{
-    let melhor:any=null;
-    for(const p of (parametros||[]))if(p.fechado&&p.fixo_pct_calculado!=null&&p.mes_competencia<mes&&(!melhor||p.mes_competencia>melhor.mes_competencia))melhor=p;
-    return melhor;
-  }
-  for(const mes of mesesPresentes){
-    const pm=paramMap[mes];
-    const ant=(pm&&pm.fechado)?null:ultimoFechadoAntes(mes);
-    if(ant){tacosPctMap[mes]=Number(ant.ads_pct);tacosFonteMap[mes]="provisorio: % de "+String(ant.mes_competencia).slice(0,7)+" (ultimo mes fechado)";continue;}
-    const exato=(snapsAll||[]).find((s:any)=>s.granularidade==="mensal"&&s.periodo_inicio===mes);
-    if(exato){tacosPctMap[mes]=Number(exato.tacos)*100;tacosFonteMap[mes]="mensal ("+mes+")";continue;}
-    const recente=(snapsAll||[])[0];
-    if(recente){tacosPctMap[mes]=Number(recente.tacos)*100;tacosFonteMap[mes]="aproximado (ultimo snapshot, "+recente.periodo_inicio+" a "+recente.periodo_fim+")";}
-  }
   const fixoPctMap:Record<string,number>={};
-  for(const mes of mesesPresentes){
-    const p=paramMap[mes]||{imposto_pct:5.5,gestao_pct:5.5,ads_pct:5,custo_fixo_mensal:800,fechado:false};
-    if(p.fechado&&p.fixo_pct_calculado!=null){fixoPctMap[mes]=Number(p.fixo_pct_calculado);continue;}
-    const antF=p.fechado?null:ultimoFechadoAntes(mes);
-    if(antF){fixoPctMap[mes]=Number(antF.fixo_pct_calculado);continue;}
-    const dt=new Date(mes+"T00:00:00Z");const nextMes=new Date(Date.UTC(dt.getUTCFullYear(),dt.getUTCMonth()+1,1)).toISOString().slice(0,10);
-    const {data:aggMes}=await supabase.from("ocelot_vendas_itens").select("valor_venda,status").eq("conta_id",OCELOT_CONTA).gte("data_venda",mes).lt("data_venda",nextMes).neq("status","cancelled");
-    const receitaBrutaMes=(aggMes||[]).reduce((s:number,r:any)=>s+Number(r.valor_venda||0),0);
-    fixoPctMap[mes]=receitaBrutaMes>0?Math.min(50,(Number(p.custo_fixo_mensal)/receitaBrutaMes)*100):0;
-  }
   const repassePctMap:Record<string,number|null>={};
-  function repasseDoMes(mes:string):number|null{
-    const p=paramMap[mes];
-    if(p&&p.repasse_pct!=null)return Number(p.repasse_pct);
-    if(mes>=REPASSE_SOMA_DESDE){
-      const q=p||{imposto_pct:5.5,gestao_pct:5.5,ads_pct:5};
-      const ads=q.fechado?Number(q.ads_pct):(tacosPctMap[mes]??Number(q.ads_pct));
-      return Number(q.imposto_pct)+Number(q.gestao_pct)+ads+(fixoPctMap[mes]||0);
+  for(const mes of mesesPresentes){
+    const {data:pm}=await supabase.rpc("ocelot_pct_mes",{p_conta:OCELOT_CONTA,p_mes:mes});
+    const p=Array.isArray(pm)?pm[0]:pm;
+    if(p){
+      tacosPctMap[mes]=Number(p.ads_pct);fixoPctMap[mes]=Number(p.fixo_pct||0);
+      const o=String(p.ads_origem||"");
+      tacosFonteMap[mes]=o.indexOf("provisorio_")===0?"provisorio: % de "+o.slice(11)+" (ultimo mes fechado)"
+        :o==="tacos_mensal"?"mensal ("+mes+")":o==="tacos_recente"?"aproximado (ultimo snapshot)"
+        :p.fechado?"fechado ("+mes+")":"parametro do mes";
     }
-    return mes>=REPASSE_DESDE?REPASSE_PADRAO:null;
+    const {data:rp}=await supabase.rpc("ocelot_repasse_pct",{p_conta:OCELOT_CONTA,p_mes:mes});
+    repassePctMap[mes]=rp==null?null:Number(rp);
   }
-  for(const mes of mesesPresentes)repassePctMap[mes]=repasseDoMes(mes);
-  function calcItem(v:any):any{
-    const mes=mesDe(v.data_venda);
-    const p=paramMap[mes]||{imposto_pct:5.5,gestao_pct:5.5,ads_pct:5};
-    const valorVenda=Number(v.valor_venda);
-    const valorLiquido=Number(v.valor_liquido);
-    const skuItem=skuPorItem[v.item_id]||null;
-    let custoManual:number|undefined=undefined;
-    let cmv_chave:string|null=null;
-    if(skuItem!=null&&custoSkuMap[skuItem+"|"+mes]!=null){custoManual=custoSkuMap[skuItem+"|"+mes];cmv_chave="sku:"+skuItem;}
-    else if(custoMlbMap[v.item_id+"|"+mes]!=null){custoManual=custoMlbMap[v.item_id+"|"+mes];cmv_chave="mlb:"+v.item_id;}
-    const responsavel_cmv=v.responsavel_cmv||COD_FORN[fornecedorPorItem[v.item_id]||""]||classifyResponsavel(v.titulo);
-    let cmv_origem:string,cmv_unitario:number,cmv_total:number,ads_pct_usado:number|null=null;
-    let imposto_valor:number|null=null,ads_valor:number|null=null,custofixo_valor:number|null=null,resultado:number;
-    let pisoPacote:any=null, piso_unitario:number|null=null, minimo_unitario:number|null=null, formula_total:number|null=null;
-    if(v.status==="cancelled"){
-      const cc=custoCancelado[String(v.order_id)];
-      const shareP=vendaPorPedido[String(v.order_id)]>0?valorVenda/vendaPorPedido[String(v.order_id)]:1;
-      const r2=(x:number)=>Math.round(x*100)/100+0;
-      const tx=(cc&&mes<TARIFA_CANC_DESDE)?r2(cc.tx*shareP):0;
-      const fr=((cc&&!packAtivo[String(v.pack_id||v.order_id)])?r2(cc.fr*shareP):0)+((cc&&mes>=FRETE_FATURA_DESDE)?r2(cc.fd*shareP):0);
-      const custo=r2(tx+fr);
-      if(Math.abs(custo)>=0.01){
-        // devolucao/mediacao com custo: entra na DRE; CMV = liquido (prejuizo vai pro fornecedor)
-        const liq=-custo;
-        const qd=Number(v.quantidade)||1;
-        // v22: CMV que o fornecedor recebeu (ou receberia) por essa venda antes da devolucao -- mesma regra
-        // de uma venda normal sobre os valores originais. Estorno no mes seguinte = cmv_original + prejuizo.
-        const original=calcItem({...v,status:"paid",valor_devolvido:0,
-          valor_liquido:valorVenda-Number(v.taxa_ml||0)-Number(v.frete_vendedor||0)});
-        const cmv_original=Math.max(0,Number(original.cmv_total)||0);
-        const kp=String(v.order_id)+"|"+v.item_id;
-        const cmv_pago_registrado=(kp in cmvPagoMap)?cmvPagoMap[kp]:null;
-        return {...v,sku:skuItem,cmv_chave:null,mes_competencia:mes,devolucao_com_custo:true,cmv_original,cmv_pago_registrado,
-          taxa_ml:tx,frete_vendedor:fr,valor_devolvido:valorVenda,valor_liquido:liq,
-          cmv_origem:"devolucao",cmv_unitario:liq/qd,cmv_total:liq,resultado:0,ads_pct_usado:null,
-          imposto_valor:0,ads_valor:0,custofixo_valor:0,responsavel_cmv};
-      }
-      cmv_origem="cancelado";cmv_unitario=0;cmv_total=0;resultado=0;
-      return {...v,sku:skuItem,cmv_chave:null,taxa_ml:0,frete_vendedor:0,valor_liquido:0,valor_devolvido:0,mes_competencia:mes,cmv_origem,cmv_unitario,cmv_total,resultado,ads_pct_usado,imposto_valor,ads_valor,custofixo_valor,responsavel_cmv};
-    }
-    ads_pct_usado=p.fechado?Number(p.ads_pct):(tacosPctMap[mes]??Number(p.ads_pct));
-    const pctFixo=fixoPctMap[mes]||0;
-    const valorDevolvido=Number(v.valor_devolvido||0);
-    const valorVendaEfetivo=Math.max(0,valorVenda-valorDevolvido);
-    imposto_valor=valorVendaEfetivo*Number(p.imposto_pct)/100;
-    ads_valor=valorVendaEfetivo*ads_pct_usado/100;
-    custofixo_valor=valorVendaEfetivo*pctFixo/100;
-    const repassePct=repassePctMap[mes]??repasseDoMes(mes);
-    if(custoManual!=null){
-      cmv_origem="manual";cmv_unitario=custoManual;cmv_total=custoManual*Number(v.quantidade);
-    }else if(valorVendaEfetivo<=0){
-      cmv_origem="formula_devolvido";cmv_unitario=0;cmv_total=0;
-    }else if(repassePct!=null){
-      // regra da planilha: repasse = liquido - repasse_pct% da receita; piso R$40/un em cuba do Miguel
-      // (e, desde outubro/2026, em balanco do Alan); sem teto
-      const cmv_total_bruto=valorLiquido-valorVendaEfetivo*repassePct/100;
-      const cmv_unit_bruto=Number(v.quantidade)>0?cmv_total_bruto/Number(v.quantidade):cmv_total_bruto;
-      const tituloLow=(v.titulo||"").toLowerCase();
-      const ehCubaMiguel=(responsavel_cmv==="miguel"&&tituloLow.indexOf("cuba")!==-1)
-        ||(mes>=REPASSE_SOMA_DESDE&&responsavel_cmv==="alan"&&tituloLow.indexOf("balan")!==-1);
-      // v31: minimo cadastrado do produto (SKU, senao anuncio) substitui o piso de R$ 40, desde nov/2026
-      const tVenda=v.data_venda_ts?Date.parse(v.data_venda_ts):Date.parse(v.data_venda+"T23:59:59-03:00");
-      const minCad=mes>=REPMIN_DESDE?(minimoEm("mlb",v.item_id,tVenda)??minimoEm("sku",skuItem,tVenda)):undefined;
-      const pisoUn:number|null=minCad!=null?minCad:(ehCubaMiguel?CMV_PISO:null);
-      minimo_unitario=pisoUn;formula_total=cmv_total_bruto;
-      if(pisoUn!=null&&cmv_unit_bruto<pisoUn){
-        cmv_unitario=pisoUn;cmv_origem="formula_piso";piso_unitario=pisoUn;
-      }else{
-        cmv_origem="formula";cmv_unitario=cmv_unit_bruto;
-      }
-      cmv_total=Number(v.quantidade)>0?cmv_unitario*Number(v.quantidade):cmv_unitario;
-      // v27: guarda a formula para a regra do piso por pacote
-      if(pisoUn!=null&&mes>=PISO_PACOTE_DESDE&&v.status!=="partially_refunded")pisoPacote={formula:cmv_total_bruto,piso:pisoUn};
-    }else{
-      const gestao_valor=valorVendaEfetivo*Number(p.gestao_pct)/100;
-      const retencao=imposto_valor+ads_valor+custofixo_valor+gestao_valor;
-      const cmv_total_bruto=valorLiquido-retencao;
-      const cmv_unit_bruto=Number(v.quantidade)>0?cmv_total_bruto/Number(v.quantidade):cmv_total_bruto;
-      const fidFornecedor=fornecedorPorItem[v.item_id];
-      const podeAplicarPisoTeto=elegivelPisoTeto(v.titulo,fidFornecedor);
-      if(podeAplicarPisoTeto&&cmv_unit_bruto<CMV_PISO){
-        cmv_unitario=CMV_PISO;cmv_origem="formula_piso";piso_unitario=CMV_PISO;
-      }else if(podeAplicarPisoTeto&&cmv_unit_bruto>CMV_TETO){
-        cmv_unitario=CMV_TETO;cmv_origem="formula_teto";
-      }else{
-        cmv_origem="formula";cmv_unitario=cmv_unit_bruto;
-      }
-      cmv_total=Number(v.quantidade)>0?cmv_unitario*Number(v.quantidade):cmv_unitario;
-    }
-    if(v.status==="partially_refunded"&&(responsavel_cmv==="miguel"||responsavel_cmv==="alan")&&cmv_total>0){
-      cmv_origem="estorno_fornecedor";cmv_unitario=0;cmv_total=0;piso_unitario=null;
-    }
-    resultado=valorLiquido-cmv_total-imposto_valor-ads_valor-custofixo_valor;
-    return {...v,sku:skuItem,cmv_chave,mes_competencia:mes,cmv_origem,cmv_unitario,cmv_total,resultado,ads_pct_usado,imposto_valor,ads_valor,custofixo_valor,responsavel_cmv,piso_unitario,minimo_unitario,formula_total,_pisoPacote:pisoPacote};
-  }
-  const vendasCalc0=vendas.map(calcItem);
-  // v27: piso por pacote -- se os itens com piso do mesmo pacote e fornecedor somam R$ 40/un ou mais pela
-  // formula, nenhum deles leva piso (paga a formula de cada um)
-  const gruposPiso:Record<string,any[]>={};
-  for(const v of vendasCalc0)if(v._pisoPacote){const k=String(v.pack_id||v.order_id)+"|"+v.responsavel_cmv;(gruposPiso[k]=gruposPiso[k]||[]).push(v);}
-  for(const k in gruposPiso){
-    const g=gruposPiso[k];
-    if(g.length<2)continue;
-    const soma=g.reduce((s:number,v:any)=>s+Number(v._pisoPacote.formula),0);
-    const pisos=g.reduce((s:number,v:any)=>s+Number(v._pisoPacote.piso)*(Number(v.quantidade)||1),0);
-    if(soma<pisos)continue;
-    for(const v of g){
-      if(v.cmv_origem!=="formula_piso")continue;
-      const novo=Number(v._pisoPacote.formula);
-      v.resultado=Number(v.resultado)+Number(v.cmv_total)-novo;
-      v.cmv_total=novo;v.cmv_unitario=Number(v.quantidade)>0?novo/Number(v.quantidade):novo;v.cmv_origem="formula";v.piso_unitario=null;
-    }
-  }
-  for(const v of vendasCalc0)delete v._pisoPacote;
-  // v40: compensacao do minimo (mes inteiro carregado, Miguel/Alan, vendas desde COMP_MIN_DESDE)
-  { const proxMes=(m:string)=>{const d=new Date(m+"T00:00:00Z");return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)).toISOString().slice(0,10);};
-    const grupos:Record<string,any[]>={};
-    for(const v of vendasCalc0){
-      const mes=String(v.mes_competencia||"");
-      if(mes<COMP_MIN_DESDE||(v.responsavel_cmv!=="miguel"&&v.responsavel_cmv!=="alan"))continue;
-      if(v.minimo_unitario==null||v.formula_total==null)continue;
-      if(v.cmv_origem!=="formula"&&v.cmv_origem!=="formula_piso")continue;
-      if(desde>mes||(ateExclusive!=null&&ateExclusive<proxMes(mes)))continue; // mes incompleto
-      (grupos[v.responsavel_cmv+"|"+mes]=grupos[v.responsavel_cmv+"|"+mes]||[]).push(v);
-    }
-    for(const k in grupos){
-      const g=grupos[k];let perda=0,exc=0;const excs=new Map<any,number>();
-      for(const v of g){
-        const q=Number(v.quantidade)>0?Number(v.quantidade):1;
-        if(v.cmv_origem==="formula_piso")perda+=Number(v.cmv_total)-Number(v.formula_total);
-        else if(Number(v.formula_total)/q>Number(v.minimo_unitario)){const e=Number(v.cmv_total)-Number(v.minimo_unitario)*q;if(e>0){excs.set(v,e);exc+=e;}}
-      }
-      const abat=Math.min(perda,exc);
-      if(!(abat>0.004)||!(exc>0))continue;
-      excs.forEach((e,v)=>{
-        const c=r2g(abat*e/exc);if(!(c>0))return;
-        v.compensacao_minimo=c;v.cmv_total=Number(v.cmv_total)-c;
-        v.cmv_unitario=Number(v.quantidade)>0?v.cmv_total/Number(v.quantidade):v.cmv_total;
-        v.resultado=Number(v.resultado)+c;
-      });
-    }
-  }
-  const vendasCalc=vendasCalc0.map((v:any)=>{const kp=String(v.order_id)+"|"+v.item_id;
-    return {...v,permalink:permalinkMap[v.item_id]||null,cmv_pago_registrado:(kp in cmvPagoMap)?cmvPagoMap[kp]:null,cmv_pago_fornecedor_id:fornPagoMap[kp]||null};});
   // v21: "cancelado" agora so e o cancelamento SEM custo (oculto); devolucao com custo conta na DRE
   const cancelados=vendasCalc.filter((v:any)=>v.status==="cancelled"&&!v.devolucao_com_custo);
   const devolucoesCusto=vendasCalc.filter((v:any)=>v.devolucao_com_custo);
@@ -610,7 +322,7 @@ Deno.serve(async(req)=>{
     porFormaPagamento[fp].valor_venda+=Number(p.valor_venda||0);
   }
   const waterfall={faturamento_bruto:0,cancelamentos:0,devolucoes:0,faturamento_liquido:0,impostos:0,receita_liquida:0};
-  for(const v of (vendasTodas||[])){
+  for(const v of vendasCalc){
     const vv=Number(v.valor_venda||0);
     const mes=mesDe(v.data_venda);
     const p=paramMap[mes]||{imposto_pct:5.5};

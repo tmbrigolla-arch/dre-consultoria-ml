@@ -431,6 +431,13 @@ window.addEventListener("load",function(){ setTimeout(__bootFalhou,0); });
   #ocnDashboard:hover,#ocnAtendimento:hover,#ocnAEntregar:hover,#ocnEtiquetas:hover,#ocnPromocoes:hover{background:#18233c;color:#fff}
   #ocnDashboard.on,#ocnAtendimento.on,#ocnAEntregar.on,#ocnEtiquetas.on,#ocnPromocoes.on{background:var(--accent);color:#fff;box-shadow:0 6px 16px rgba(37,99,235,.3)}
   #ocnAtendBadge:empty{display:none}
+  #ocnAlertaBadge:empty,#ocnAlertaBadgeTop:empty{display:none}
+  #alpWrap .dv-aviso{cursor:pointer;margin:12px 0 0}
+  #alpWrap .dv-aviso button{font:inherit;font-size:12px;margin-left:8px;border-radius:6px;border:1px solid #c98500;background:transparent;color:#fcd34d;padding:2px 8px;cursor:pointer}
+  .alp-tag{display:inline-block;border-radius:6px;padding:1px 7px;font-size:11.5px;font-weight:600;white-space:nowrap}
+  .alp-tag.t1{background:#3b1418;color:#fecaca;border:1px solid #7f1d1d}
+  .alp-tag.t2{background:#3a2f10;color:#fcd34d;border:1px solid #7c5e14}
+  .alp-tag.t3{background:#1e293b;color:#cbd5e1;border:1px solid #334155}
 </style>
 </head>
 <body>
@@ -461,9 +468,10 @@ window.addEventListener("load",function(){ setTimeout(__bootFalhou,0); });
     <button id="tabSemanal" class="on" onclick="trocaAba('semanal')">Semanal</button>
     <button id="tabMensal" onclick="trocaAba('mensal')">Mensal</button>
   </div>
-  <button id="tabOcelot" onclick="trocaAba('ocelot')"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></svg>Gestão Ocelot<span class="caret" id="caretOce">&#9656;</span></button>
+  <button id="tabOcelot" onclick="trocaAba('ocelot')"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></svg>Gestão Ocelot<span id="ocnAlertaBadgeTop" class="dv-badge" style="font-size:10.5px" title="Alertas de preço"></span><span class="caret" id="caretOce">&#9656;</span></button>
   <div class="navsub" id="navsubOcelot" style="display:none">
     <button id="ocnDashboard" onclick="ocelotSubTab('dashboard')">Dashboard de Vendas</button>
+    <button id="ocnAlertas" onclick="ocelotSubTab('alertas')">Alertas de preço <span id="ocnAlertaBadge" class="dv-badge" style="font-size:10.5px"></span></button>
     <button id="ocnAEntregar" onclick="ocelotSubTab('aentregar')">Vendas a entregar</button>
     <button id="ocnEtiquetas" onclick="ocelotSubTab('etiquetas')">Etiquetas de Envio</button>
     <button id="ocnPromocoes" onclick="ocelotSubTab('promocoes')">Promoções</button>
@@ -502,6 +510,7 @@ window.addEventListener("load",function(){ setTimeout(__bootFalhou,0); });
 </header>
 <div id="tagbar" class="tagbar"></div>
 <div id="printhdr"></div>
+<div class="wrap noprint" id="alpWrap" style="display:none;padding-bottom:0"></div>
 <div class="wrap" id="app"><div class="empty">Carregando…</div></div>
 </div>
 </div>
@@ -555,7 +564,7 @@ async function mostrarApp(){ document.getElementById("login").style.display="non
   if(!EU.ativo){ semAcesso("Seu usuário está desativado ou ainda não foi liberado. Fale com o administrador."); return; }
   if(!primeiraAba()){ semAcesso("Nenhum menu foi liberado para o seu usuário ainda. Fale com o administrador."); return; }
   if(!podeAba(aba)) aba=primeiraAba();
-  load(); }
+  load(); alpAuto(); }
 
 /* ---------- PAINEL ---------- */
 const PADRAO=5;
@@ -665,16 +674,17 @@ async function renderMercado(){
 }
 function toggleNav(v){var b=document.body;var o=(v===undefined)?!b.classList.contains("navopen"):!!v;if(o){b.classList.add("navopen");}else{b.classList.remove("navopen");}}
 function abreConsultoria(){var s=localStorage.getItem("cons_sub");trocaAba((s==="mensal")?"mensal":"semanal");}
-function ocelotSubLabel(){var L={dashboard:"Dashboard de Vendas",aentregar:"Vendas a entregar",etiquetas:"Etiquetas de Envio",promocoes:"Promo\u00e7\u00f5es",atendimento:"Perguntas e Mensagens",sintetica:"DRE sint\u00e9tica",vendas:"DRE por venda",repasse:"Repasse a fornecedores",fabricacao:"Custo de produ\u00e7\u00e3o",config:"Cadastro"};return L[ocelotSub]||"DRE sint\u00e9tica";}
+function ocelotSubLabel(){var L={dashboard:"Dashboard de Vendas",aentregar:"Vendas a entregar",etiquetas:"Etiquetas de Envio",promocoes:"Promo\u00e7\u00f5es",atendimento:"Perguntas e Mensagens",sintetica:"DRE sint\u00e9tica",vendas:"DRE por venda",repasse:"Repasse a fornecedores",fabricacao:"Custo de produ\u00e7\u00e3o",config:"Cadastro",alertas:"Alertas de pre\u00e7o"};return L[ocelotSub]||"DRE sint\u00e9tica";}
 function sincOcelotNav(){
-  var ids={dashboard:"ocnDashboard",aentregar:"ocnAEntregar",etiquetas:"ocnEtiquetas",promocoes:"ocnPromocoes",atendimento:"ocnAtendimento",sintetica:"ocnSintetica",vendas:"ocnVendas",repasse:"ocnRepasse",fabricacao:"ocnFabricacao",config:"ocnConfig"};
+  var ids={dashboard:"ocnDashboard",aentregar:"ocnAEntregar",etiquetas:"ocnEtiquetas",promocoes:"ocnPromocoes",atendimento:"ocnAtendimento",sintetica:"ocnSintetica",vendas:"ocnVendas",repasse:"ocnRepasse",fabricacao:"ocnFabricacao",config:"ocnConfig",alertas:"ocnAlertas"};
   for(var k in ids){var e=document.getElementById(ids[k]);if(e)e.className=(ocelotSub===k)?"on":"";}
   var h=document.getElementById("h1sec");if(h&&aba==="ocelot")h.textContent="Gest\u00e3o Ocelot \u00b7 "+ocelotSubLabel();
+  alpAviso();
 }
 // v4 (09/09/2026): o botao do header era um so e sempre chamava o coletor das 9 contas, mesmo
 // estando dentro da Gestao Ocelot. Agora ele muda com a aba: em Consultoria roda o ml-coletor
 // (metricas das contas); em Gestao Ocelot roda o ml-ocelot-vendas (vendas da conta propria).
-function atualizarContexto(){ if(aba==="ocelot"&&ocelotSub==="dashboard")return dvSincronizar(true); if(aba==="ocelot"&&ocelotSub==="aentregar")return aeCarregar(); if(aba==="ocelot"&&ocelotSub==="etiquetas")return etqCarregar(); if(aba==="ocelot"&&ocelotSub==="promocoes"){PRO.camp=null;PRO.aberta=null;return proCarregar();} if(aba==="ocelot"&&ocelotSub==="fabricacao")return fabCarregar(); if(aba==="ocelot"&&ocelotSub==="atendimento")return renderAtendML(); if(aba==="ocelot")return atualizarOcelot(); return atualizar(); }
+function atualizarContexto(){ if(aba==="ocelot"&&ocelotSub==="dashboard")return dvSincronizar(true); if(aba==="ocelot"&&ocelotSub==="aentregar")return aeCarregar(); if(aba==="ocelot"&&ocelotSub==="etiquetas")return etqCarregar(); if(aba==="ocelot"&&ocelotSub==="promocoes"){PRO.camp=null;PRO.aberta=null;return proCarregar();} if(aba==="ocelot"&&ocelotSub==="fabricacao")return fabCarregar(); if(aba==="ocelot"&&ocelotSub==="atendimento")return renderAtendML(); if(aba==="ocelot"&&ocelotSub==="alertas")return alpCarregar(); if(aba==="ocelot")return atualizarOcelot(); return atualizar(); }
 function sincBtnAtualizar(a){
   var b=document.getElementById("btnAtualizar"); if(!b)return;
   b.textContent=(a==="ocelot")?"Atualizar vendas":"Atualizar métricas";
@@ -696,7 +706,7 @@ function sincNav(a){
   var h=document.getElementById("h1sec");
   if(h)h.textContent=adm?("Administra\u00e7\u00e3o \u00b7 "+(a==="usuarios"?"Usu\u00e1rios":"Permiss\u00f5es")):cons?("Consultoria \u00b7 "+(a==="mensal"?"Mensal":"Semanal")):(oce?"Gest\u00e3o Ocelot":"Painel");
   sincBtnAtualizar(a);
-  if(oce)sincOcelotNav();
+  if(oce)sincOcelotNav();else alpAviso();
   toggleNav(false);
 }
 function trocaAba(a){
@@ -711,7 +721,8 @@ function trocaAba(a){
     :a==="ocelot"?"Gestão Ocelot — dashboard de vendas, etiquetas, promoções, atendimento, DRE e cadastro (conta própria)"
     :a==="consultoria"?"Consultoria — análises por cliente"
     :"Análise semanal — cada período = últimos 30 dias · coleta automática toda sexta às 9h (BRT)";
-  var _tc=document.getElementById("tabConcorrentes");if(_tc)_tc.className=a==="concorrentes"?"on":"";var _to=document.getElementById("tabOcelot");if(_to)_to.className=a==="ocelot"?"on":"";var _tk=document.getElementById("tabConsultoria");if(_tk)_tk.className=a==="consultoria"?"on":"";if(a==="usuarios"){renderUsuarios();}else if(a==="permissoes"){renderPermissoes();}else if(a==="mercado"){renderMercado();}else if(a==="concorrentes"){renderConcorrentes();}else if(a==="ocelot"){if(ocelotSub==="dashboard")renderDashML();else if(ocelotSub==="aentregar")renderAEntregar();else if(ocelotSub==="etiquetas")renderEtiquetas();else if(ocelotSub==="promocoes")renderPromocoes();else if(ocelotSub==="fabricacao")renderFabricacao();else if(ocelotSub==="atendimento")renderAtendML();else renderOcelot();}else if(a==="consultoria"){renderConsultoria();}else{montaPeriodos();render();}if(a==="semanal"||a==="mensal")localStorage.setItem("cons_sub",a);sincNav(a);if(EU)aplicaPerms();
+  var _tc=document.getElementById("tabConcorrentes");if(_tc)_tc.className=a==="concorrentes"?"on":"";var _to=document.getElementById("tabOcelot");if(_to)_to.className=a==="ocelot"?"on":"";var _tk=document.getElementById("tabConsultoria");if(_tk)_tk.className=a==="consultoria"?"on":"";if(a==="usuarios"){renderUsuarios();}else if(a==="permissoes"){renderPermissoes();}else if(a==="mercado"){renderMercado();}else if(a==="concorrentes"){renderConcorrentes();}else if(a==="ocelot"){if(ocelotSub==="dashboard")renderDashML();else if(ocelotSub==="aentregar")renderAEntregar();else if(ocelotSub==="etiquetas")renderEtiquetas();else if(ocelotSub==="promocoes")renderPromocoes();else if(ocelotSub==="fabricacao")renderFabricacao();else if(ocelotSub==="atendimento")renderAtendML();else if(ocelotSub==="alertas")renderAlertasPreco();else renderOcelot();}else if(a==="consultoria"){renderConsultoria();}else{montaPeriodos();render();}if(a==="semanal"||a==="mensal")localStorage.setItem("cons_sub",a);sincNav(a);if(EU)aplicaPerms();
+  if(a==="ocelot")alpAuto();
 }
 let SELT=new Set();
 async function renderConcorrentes(){
@@ -1631,6 +1642,7 @@ function ocelotSubTab(s){
   if(s==='promocoes'){renderPromocoes();return;}
   if(s==='fabricacao'){renderFabricacao();return;}
   if(s==='atendimento'){renderAtendML();return;}
+  if(s==='alertas'){renderAlertasPreco();return;}
   if(s==='fornecedores'){renderFornecedores();return;}
   if(s==='entregas'){renderEntregas();return;}
   renderOcelotBody();
@@ -1643,6 +1655,7 @@ function renderOcelotBody(){
   if(ocelotSub==='promocoes'){renderPromocoes();return;}
   if(ocelotSub==='fabricacao'){renderFabricacao();return;}
   if(ocelotSub==='atendimento'){renderAtendML();return;}
+  if(ocelotSub==='alertas'){renderAlertasPreco();return;}
   // DRE sintetica e sempre de um mes fechado de competencia (a fatura do ML e mensal): se a tela
   // estiver em "Ultimos 30 dias", escolhe o mes mais recente e recarrega os pedidos so dele.
   if(ocelotSub==='sintetica'){
@@ -5165,6 +5178,99 @@ function proHtmlConf(){
    peca; com as vendas do mes (as mesmas do repasse) -> custo de producao do mes, gravado em historico (mes aberto
    regravado a cada abertura; mes passado gravado fica com o custo da epoca). Backend: ml-ocelot-fabricacao
    (menu ocelot_fabricacao). v2 (25/10/2026): sem o passo de "modelo" da v1, a pedido do Tiago. */
+// ---------- Alertas de preco (16/12/2026) ----------
+// Anuncios em que o preco atual nao paga o piso do fornecedor pela formula (a Ocelot cobre a diferenca).
+// Todo o calculo e do banco (ocelot_alertas_preco, via ml-ocelot-alertas-preco); a tela so mostra.
+// Carrega sozinho ao abrir a Gestao Ocelot (em segundo plano, sem travar a tela) e marca o numero no menu.
+// So leitura: nada aqui muda preco no Mercado Livre.
+const ALP_API=SB_URL+'/functions/v1/ml-ocelot-alertas-preco';
+const ALP_VALIDADE_MS=10*60*1000;
+let ALP={d:null,em:0,carregando:false,erro:null,tipo:'',forn:'',fechado:false};
+const ALP_TIPOS={piso_acima_preco:['Piso acima do preço','t1','O piso cadastrado é maior que o próprio preço: provável erro no cadastro do piso.'],
+  abaixo_minimo:['Abaixo do mínimo','t2','No preço atual a fórmula repassa menos que o piso: cada venda sai com a Ocelot cobrindo a diferença.'],
+  piso_acionado:['Piso acionado','t3','Teve venda paga pelo piso nos últimos 7 dias.']};
+async function alpPost(){
+  const r=await fetch(ALP_API,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await tokenAtual()},body:'{}'});
+  let j={};try{j=await r.json();}catch(e){}
+  if(r.status===401){mostrarLogin();throw new Error('sessão expirada');}
+  if(!r.ok||j.ok===false)throw new Error(j.erro||j.error||('erro '+r.status));
+  return j;
+}
+function alpAuto(){
+  if(!EU||!pode('ocelot_cadastro')){alpAviso();return;}
+  if(ALP.carregando)return;
+  if(ALP.d&&Date.now()-ALP.em<ALP_VALIDADE_MS){alpAviso();return;}
+  alpCarregar();
+}
+async function alpCarregar(){
+  if(ALP.carregando)return;
+  ALP.carregando=true;ALP.erro=null;alpRender();
+  try{ALP.d=await alpPost();ALP.em=Date.now();}catch(e){ALP.erro=e.message;}
+  ALP.carregando=false;alpBadge();alpAviso();alpRender();
+}
+function alpBadge(){const t=ALP.d&&ALP.d.resumo&&ALP.d.resumo.total?String(ALP.d.resumo.total):'';['ocnAlertaBadge','ocnAlertaBadgeTop'].forEach(id=>{const b=document.getElementById(id);if(b)b.textContent=t;});}
+function alpAviso(){
+  const w=document.getElementById('alpWrap');if(!w)return;
+  const R=ALP.d&&ALP.d.resumo;
+  const mostra=aba==='ocelot'&&ocelotSub!=='alertas'&&!ALP.fechado&&R&&R.total>0&&EU&&pode('ocelot_cadastro');
+  if(!mostra){w.style.display='none';w.innerHTML='';return;}
+  const partes=[];
+  if(R.piso_acima_preco)partes.push(R.piso_acima_preco+' com piso acima do preço');
+  if(R.abaixo_minimo)partes.push(R.abaixo_minimo+' abaixo do preço mínimo');
+  if(R.piso_acionado)partes.push(R.piso_acionado+' com piso acionado na semana');
+  w.innerHTML='<div class="dv-aviso" onclick="ocelotSubTab(\'alertas\')"><b>⚠ Alertas de preço:</b> '+partes.join(', ')+'.'
+    +(R.cobriu_7d>0?' A Ocelot cobriu '+dvR(R.cobriu_7d)+' nos últimos 7 dias.':'')
+    +' <button onclick="event.stopPropagation();ocelotSubTab(\'alertas\')">Ver anúncios</button><button onclick="event.stopPropagation();ALP.fechado=true;alpAviso()">Fechar</button></div>';
+  w.style.display='';
+}
+function renderAlertasPreco(){
+  const app=document.getElementById('app');app.style.maxWidth='none';sincOcelotNav();
+  if(!ALP.carregando&&(!ALP.d||Date.now()-ALP.em>=ALP_VALIDADE_MS))alpCarregar();else alpRender();
+}
+function alpFiltro(campo,v){ALP[campo]=(ALP[campo]===v?'':v);alpRender();}
+function alpRender(){
+  if(aba!=='ocelot'||ocelotSub!=='alertas')return;
+  const app=document.getElementById('app'),D=ALP.d;
+  let h='<div class="dv">';
+  h+='<div class="dv-bar"><span style="font-size:13px;color:var(--muted)">Anúncios em que o preço atual não paga o piso do fornecedor pela fórmula, e a Ocelot cobre a diferença.</span><span class="sep"></span>'
+    +'<button class="pri" onclick="alpCarregar()"'+(ALP.carregando?' disabled':'')+'>'+(ALP.carregando?'Calculando…':'↻ Atualizar')+'</button></div>';
+  if(ALP.erro)h+='<div class="dv-alerta">Não foi possível calcular os alertas agora ('+escH(ALP.erro)+').</div>';
+  if(!D){app.innerHTML=h+'<div class="empty">'+(ALP.carregando?'Calculando os alertas…':'')+'</div></div>';return;}
+  const R=D.resumo||{},L=D.alertas||[];
+  const card=(l,v,s,cor)=>'<div class="curva-card"><div class="lbl">'+l+'</div><div class="val"'+(cor?' style="color:'+cor+'"':'')+'>'+v+'</div><div class="sub">'+(s||'&nbsp;')+'</div></div>';
+  h+='<div class="dv-cards">'+card('Ocelot cobriu',dvR(R.cobriu_7d||0),'piso pago nos últimos 7 dias',R.cobriu_7d>0?'#f87171':'')
+    +card('Piso acima do preço',dvN(R.piso_acima_preco),'conferir o cadastro do piso',R.piso_acima_preco?'#f87171':'')
+    +card('Abaixo do mínimo',dvN(R.abaixo_minimo),'anúncios ativos',R.abaixo_minimo?'#fcd34d':'')
+    +card('Piso acionado',dvN(R.piso_acionado),'com venda na semana, preço já ok')+'</div>';
+  if(!L.length){app.innerHTML=h+'<div class="dv-sec"><div class="empty">Nenhum alerta: todos os anúncios ativos com piso pagam o fornecedor pela fórmula.</div></div></div>';return;}
+  const forns=[...new Set(L.map(a=>a.fornecedor||'sem fornecedor'))].sort();
+  let f='<div class="dv-bar"><span style="font-size:12.5px;color:var(--muted)">Tipo</span>';
+  for(const k in ALP_TIPOS)f+='<button class="'+(ALP.tipo===k?'on':'')+'" onclick="alpFiltro(\'tipo\',\''+k+'\')" title="'+escH(ALP_TIPOS[k][2])+'">'+ALP_TIPOS[k][0]+'</button>';
+  f+='<span style="font-size:12.5px;color:var(--muted);margin-left:10px">Fornecedor</span>';
+  ALP.forns=forns;forns.forEach((x,i)=>{f+='<button class="'+(ALP.forn===x?'on':'')+'" onclick="alpFiltro(\'forn\',ALP.forns['+i+'])">'+escH(x)+'</button>';});
+  h+=f+'</div>';
+  const V=L.filter(a=>(!ALP.tipo||a.alerta===ALP.tipo)&&(!ALP.forn||(a.fornecedor||'sem fornecedor')===ALP.forn));
+  h+='<div class="dv-sec"><div style="overflow-x:auto"><table><thead><tr><th class="l">Alerta</th><th class="l">Anúncio</th><th class="l">Fornecedor</th><th>Preço atual</th><th>Piso</th><th title="Menor preço terminado em ,90 que paga o piso pela fórmula">Preço mínimo</th><th title="Quanto a fórmula repassa ao fornecedor no preço atual">Fórmula paga</th><th>Vendas 7 dias</th><th>Ocelot cobriu 7 dias</th></tr></thead><tbody>';
+  for(const a of V){
+    const T=ALP_TIPOS[a.alerta]||['',''];
+    const ref=a.taxa_ml_pct!=null?'taxa ML '+String(a.taxa_ml_pct).replace('.',',')+'%, frete '+dvR(a.frete_ref)+' ('+(a.ref_vendas||0)+' venda'+((a.ref_vendas||0)===1?'':'s')+' do '+(a.ref_origem==='sku'?'SKU':'anúncio')+')':'';
+    const tit=a.permalink?'<a class="ae-prod" href="'+escH(a.permalink)+'" target="_blank" rel="noopener">'+escH(a.titulo||a.item_id)+'</a>':escH(a.titulo||a.item_id);
+    h+='<tr><td class="l"><span class="alp-tag '+T[1]+'" title="'+escH(T[2]||'')+'">'+T[0]+'</span></td>'
+      +'<td class="l">'+tit+'<div style="font-size:11.5px;color:var(--muted)">'+escH(a.item_id)+(a.sku?' · SKU '+escH(a.sku):'')+(a.obs?'<br><span style="color:#fcd34d">'+escH(a.obs)+'</span>':'')+'</div></td>'
+      +'<td class="l">'+escH(a.fornecedor||'—')+'</td>'
+      +'<td>'+dvR(a.preco)+'</td>'
+      +'<td title="'+(a.piso_origem==='regra'?'regra de R$ 40':'cadastrado por '+(a.piso_origem==='sku'?'SKU':'anúncio'))+'">'+dvR(a.piso)+'<div style="font-size:11px;color:var(--muted)">'+(a.piso_origem==='regra'?'regra':a.piso_origem==='sku'?'por SKU':'por anúncio')+'</div></td>'
+      +'<td title="'+escH(ref)+'"><b>'+(a.preco_minimo!=null?dvR(a.preco_minimo):'—')+'</b></td>'
+      +'<td>'+(a.repasse_formula!=null?dvR(a.repasse_formula):'—')+'</td>'
+      +'<td>'+(a.vendas_7d?dvN(a.vendas_7d):'—')+'</td>'
+      +'<td>'+(Number(a.cobriu_7d)>0?'<b style="color:#f87171">'+dvR(a.cobriu_7d)+'</b>':'—')+'</td></tr>';
+  }
+  h+='</tbody></table></div>';
+  const lido=L.map(a=>a.preco_lido_em).filter(Boolean).sort().pop();
+  h+='<div class="sub" style="margin:10px 0 0">Preço mínimo = (piso + frete) ÷ (1 − taxa ML − repasse do mês), arredondado para cima em ,90. Taxa e frete vêm das vendas de 1 unidade dos últimos 90 dias. '
+    +'Não é o "sugerido" do Cadastro, que também cobre promoção de 5%. '+(lido?'Preços lidos em '+fmtDt(lido)+'. ':'')+'Nada nesta tela muda preço no Mercado Livre.</div></div>';
+  app.innerHTML=h+'</div>';
+}
 const FAB_API=SB_URL+'/functions/v1/ml-ocelot-fabricacao';
 let FAB={d:null,mes:null,carregando:false,erro:null,sel:null,rolar:false,rasc:{}};
 async function fabPost(body){
@@ -5394,8 +5500,8 @@ function fabHtmlProdutos(){
    A trava real esta no servidor (app_pode/app_contas nas functions); aqui so esconde o que nao pode. */
 const USR_API=SB_URL+"/functions/v1/app-usuarios";
 let EU=null, ADM=null, admSel=null;
-const OCN_PERM={dashboard:"ocelot_dashboard",aentregar:"ocelot_entregas",etiquetas:"ocelot_etiquetas",promocoes:"ocelot_promocoes",atendimento:"atendimento_ml",sintetica:"ocelot_dre",vendas:"ocelot_vendas",repasse:"ocelot_repasse",fabricacao:"ocelot_fabricacao",config:"ocelot_cadastro"};
-const OCN_IDS={dashboard:"ocnDashboard",aentregar:"ocnAEntregar",etiquetas:"ocnEtiquetas",promocoes:"ocnPromocoes",atendimento:"ocnAtendimento",sintetica:"ocnSintetica",vendas:"ocnVendas",repasse:"ocnRepasse",fabricacao:"ocnFabricacao",config:"ocnConfig"};
+const OCN_PERM={dashboard:"ocelot_dashboard",aentregar:"ocelot_entregas",etiquetas:"ocelot_etiquetas",promocoes:"ocelot_promocoes",atendimento:"atendimento_ml",sintetica:"ocelot_dre",vendas:"ocelot_vendas",repasse:"ocelot_repasse",fabricacao:"ocelot_fabricacao",config:"ocelot_cadastro",alertas:"ocelot_cadastro"};
+const OCN_IDS={dashboard:"ocnDashboard",aentregar:"ocnAEntregar",etiquetas:"ocnEtiquetas",promocoes:"ocnPromocoes",atendimento:"ocnAtendimento",sintetica:"ocnSintetica",vendas:"ocnVendas",repasse:"ocnRepasse",fabricacao:"ocnFabricacao",config:"ocnConfig",alertas:"ocnAlertas"};
 const ACOES_INFO=[
   ["atualizar","Atualizar métricas / vendas","Dispara nova coleta no Mercado Livre"],
   ["fechar_mes","Fechar mês","Grava o fechamento mensal das contas"],

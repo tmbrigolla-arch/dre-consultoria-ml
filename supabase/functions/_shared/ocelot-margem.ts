@@ -36,7 +36,7 @@ export async function contextoMargem(admin: any, conta: string, itemId: string) 
     admin.rpc("ocelot_pct_mes", { p_conta: conta, p_mes: mes }),
     admin.rpc("ocelot_repasse_pct", { p_conta: conta, p_mes: mes }),
     admin.from("contas_ml").select("ml_user_id").eq("id", conta).maybeSingle(),
-    ml(admin, conta, `/items/${itemId}?attributes=id,title,category_id,listing_type_id,price`),
+    ml(admin, conta, `/items/${itemId}?attributes=id,title,category_id,listing_type_id,price,status`),
     admin.from("ocelot_itens_sku").select("sku").eq("conta_id", conta).eq("item_id", itemId).maybeSingle(),
     admin.from("ocelot_item_fornecedor").select("fornecedor_id").eq("conta_id", conta).eq("item_id", itemId).maybeSingle(),
   ]);
@@ -109,7 +109,7 @@ export async function contextoMargem(admin: any, conta: string, itemId: string) 
     return { preco: P, comissao, frete, liquido, cmv: r2(cmv), cmv_origem: origem, repasse_preco: repassePreco, repasse_formula: repasseFormula, retencoes, resultado, resultado_pct: P ? r2(resultado / P * 100) : null };
   }
   return {
-    pct, sku, custoManual, contaEm, piso, tipo: v.listing_type_id || null, preco_atual: num(v.price),
+    pct, sku, custoManual, contaEm, piso, tipo: v.listing_type_id || null, preco_atual: num(v.price), status: v.status || null,
     fornecedor: fornId ? (FORN_NOME[fornId] || "outro") : null, fornecedor_sugerido: !fornRow?.fornecedor_id && !!fornId,
   };
 }

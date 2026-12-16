@@ -3054,6 +3054,7 @@ async function salvarApelido(k){
 // 07/12/2026: recusas do ML que nao se resolvem no painel, em portugues (o texto cru do ML fica no title).
 function ocelotTraduzErroML(t){
   t=String(t==null?'':t);
+  if(/price\.not_modifiable/i.test(t)&&/status:(inactive|paused|closed)/i.test(t))return 'O ML não deixa mudar o preço: o anúncio está pausado ou inativo e já teve vendas. Reative no Mercado Livre; ao ficar ativo ele volta para esta lista.';
   if(/price\.not_modifiable/i.test(t)&&/under_review/i.test(t))return 'O ML não deixa mudar o preço: anúncio em revisão e com vendas. Resolva a revisão no Mercado Livre (foto, título ou ficha) e tente de novo.';
   if(/price\.not_modifiable/i.test(t))return 'O ML não deixa mudar o preço deste anúncio agora (bloqueio do próprio ML).';
   return t;
@@ -5226,12 +5227,16 @@ async function alpSugerir(){
       if(!ids.length)break;
       let j;try{j=await alpPost({acao:'sugerir',item_ids:ids});}catch(e){ids.forEach(id=>{ALP.sug[id]={erro:e.message};});alpRender();break;}
       ids.forEach(id=>{ALP.sug[id]=(j.itens||{})[id]||{erro:'sem resposta'};});
-      alpRender();
+      alpBadge();alpRender();
     }
   }finally{ALP.sugCarregando=false;}
 }
 // numeros do menu e do aviso contam so o que ainda espera decisao nesta tela
-function alpPendentes(){return ((ALP.d&&ALP.d.alertas)||[]).filter(a=>{const e=ALP.est[a.item_id];return !(e&&(e.estado==='aprovado'||e.estado==='rejeitado'));});}
+// 16/12/2026 (pedido do Tiago): so anuncio que precisa de AUMENTO. Se a sugestao lida no ML for igual ou menor que o
+// preco atual (ja paga o piso), o anuncio sai da lista e da contagem. Inativos ja vem fora do servidor.
+function alpPrecisaAumento(a){const s=ALP.sug[a.item_id];return !(s&&(s.ja_paga||s.inativo));}
+function alpLista(){return ((ALP.d&&ALP.d.alertas)||[]).filter(alpPrecisaAumento);}
+function alpPendentes(){return alpLista().filter(a=>{const e=ALP.est[a.item_id];return !(e&&(e.estado==='aprovado'||e.estado==='rejeitado'));});}
 function alpResumo(){
   const L=alpPendentes(),c=t=>L.filter(a=>a.alerta===t).length;
   return {total:L.length,piso_acima_preco:c('piso_acima_preco'),abaixo_minimo:c('abaixo_minimo'),piso_acionado:c('piso_acionado'),
@@ -5276,7 +5281,7 @@ async function alpAprovar(i,extra){
       ALP.est[id]={estado:'faixa',msg:j.erro+'. Confira o preço sugerido antes de aplicar.'};
     }else{
       if(j.sugestao)ALP.sug[id]=j.sugestao;
-      ALP.est[id]={estado:'erro',msg:(j.erro||('erro '+status))+(j.mudou&&j.sugestao&&!j.sugestao.ja_paga?' Confira o novo número e aprove de novo se fizer sentido.':'')};
+      ALP.est[id]={estado:'erro',msg:ocelotTraduzErroML(j.erro||('erro '+status))+(j.mudou&&j.sugestao&&!j.sugestao.ja_paga?' Confira o novo número e aprove de novo se fizer sentido.':'')};
     }
   }catch(e){ALP.est[id]={estado:'erro',msg:e.message};}
   alpBadge();alpRender();
@@ -5337,11 +5342,11 @@ function alpRender(){
   if(aba!=='ocelot'||ocelotSub!=='alertas')return;
   const app=document.getElementById('app'),D=ALP.d;
   let h='<div class="dv">';
-  h+='<div class="dv-bar"><span style="font-size:13px;color:var(--muted)">Anúncios em que o preço atual não paga o piso do fornecedor pela fórmula, e a Ocelot cobre a diferença.</span><span class="sep"></span>'
+  h+='<div class="dv-bar"><span style="font-size:13px;color:var(--muted)">Anúncios ativos em que o preço atual não paga o piso do fornecedor pela fórmula e precisam subir de preço. Pausados e inativos ficam fora até serem reativados.</span><span class="sep"></span>'
     +'<button class="pri" onclick="alpCarregar()"'+(ALP.carregando?' disabled':'')+'>'+(ALP.carregando?'Calculando…':'↻ Atualizar')+'</button></div>';
   if(ALP.erro)h+='<div class="dv-alerta">Não foi possível calcular os alertas agora ('+escH(ALP.erro)+').</div>';
   if(!D){app.innerHTML=h+'<div class="empty">'+(ALP.carregando?'Calculando os alertas…':'')+'</div></div>';return;}
-  const R=alpResumo(),RS=D.resumo||{},L=D.alertas||[];
+  const R=alpResumo(),RS=D.resumo||{},L=alpLista();
   const card=(l,v,s,cor)=>'<div class="curva-card"><div class="lbl">'+l+'</div><div class="val"'+(cor?' style="color:'+cor+'"':'')+'>'+v+'</div><div class="sub">'+(s||'&nbsp;')+'</div></div>';
   h+='<div class="dv-cards">'+card('Ocelot cobriu',dvR(R.cobriu_7d||0),'piso pago nos últimos 7 dias',R.cobriu_7d>0?'#f87171':'')
     +card('Piso acima do preço',dvN(R.piso_acima_preco),'conferir o cadastro do piso',R.piso_acima_preco?'#f87171':'')

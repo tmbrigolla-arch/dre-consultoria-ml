@@ -5180,20 +5180,27 @@ function proHtmlConf(){
    (menu ocelot_fabricacao). v2 (25/10/2026): sem o passo de "modelo" da v1, a pedido do Tiago. */
 // ---------- Alertas de preco (16/12/2026) ----------
 // Anuncios em que o preco atual nao paga o piso do fornecedor pela formula (a Ocelot cobre a diferenca).
-// Todo o calculo e do banco (ocelot_alertas_preco, via ml-ocelot-alertas-preco); a tela so mostra.
+// O calculo do alerta e do banco (ocelot_alertas_preco, via ml-ocelot-alertas-preco); a tela so mostra.
 // Carrega sozinho ao abrir a Gestao Ocelot (em segundo plano, sem travar a tela) e marca o numero no menu.
-// So leitura: nada aqui muda preco no Mercado Livre.
+// v2 (16/12/2026, pedido do Tiago): preco sugerido em cada alerta (tarifa e frete reais do ML, buscados em lotes de 8
+// depois da lista) e botoes Aprovar e Rejeitar. Aprovar muda o preco no ML (permissao alterar_ml): o servidor confere
+// de novo o preco e a sugestao antes de gravar. Rejeitar esconde o anuncio ate a diferenca mudar mais de 5 pontos
+// percentuais ou passar 30 dias.
 const ALP_API=SB_URL+'/functions/v1/ml-ocelot-alertas-preco';
 const ALP_VALIDADE_MS=10*60*1000;
-let ALP={d:null,em:0,carregando:false,erro:null,tipo:'',forn:'',fechado:false};
+let ALP={d:null,em:0,carregando:false,erro:null,tipo:'',forn:'',fechado:false,sug:{},sugCarregando:false,abre:{},est:{}};
 const ALP_TIPOS={piso_acima_preco:['Piso acima do preço','t1','O piso cadastrado é maior que o próprio preço: provável erro no cadastro do piso.'],
   abaixo_minimo:['Abaixo do mínimo','t2','No preço atual a fórmula repassa menos que o piso: cada venda sai com a Ocelot cobrindo a diferença.'],
   piso_acionado:['Piso acionado','t3','Teve venda paga pelo piso nos últimos 7 dias.']};
-async function alpPost(){
-  const r=await fetch(ALP_API,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await tokenAtual()},body:'{}'});
+async function alpPostRaw(body){
+  const r=await fetch(ALP_API,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await tokenAtual()},body:JSON.stringify(body||{})});
   let j={};try{j=await r.json();}catch(e){}
   if(r.status===401){mostrarLogin();throw new Error('sessão expirada');}
-  if(!r.ok||j.ok===false)throw new Error(j.erro||j.error||('erro '+r.status));
+  return {status:r.status,j};
+}
+async function alpPost(body){
+  const {status,j}=await alpPostRaw(body);
+  if(status>=400||j.ok===false)throw new Error(j.erro||j.error||('erro '+status));
   return j;
 }
 function alpAuto(){
@@ -5205,13 +5212,35 @@ function alpAuto(){
 async function alpCarregar(){
   if(ALP.carregando)return;
   ALP.carregando=true;ALP.erro=null;alpRender();
-  try{ALP.d=await alpPost();ALP.em=Date.now();}catch(e){ALP.erro=e.message;}
+  try{ALP.d=await alpPost({});ALP.em=Date.now();ALP.sug={};ALP.est={};}catch(e){ALP.erro=e.message;}
   ALP.carregando=false;alpBadge();alpAviso();alpRender();
+  if(ALP.d&&ocelotSub==='alertas')alpSugerir();
 }
-function alpBadge(){const t=ALP.d&&ALP.d.resumo&&ALP.d.resumo.total?String(ALP.d.resumo.total):'';['ocnAlertaBadge','ocnAlertaBadgeTop'].forEach(id=>{const b=document.getElementById(id);if(b)b.textContent=t;});}
+// preco sugerido em lotes de 8 (cada um le tarifa e frete no ML); so os que ainda nao tem
+async function alpSugerir(){
+  if(ALP.sugCarregando||!ALP.d)return;
+  ALP.sugCarregando=true;
+  try{
+    for(;;){
+      const ids=(ALP.d.alertas||[]).map(a=>a.item_id).filter(id=>!ALP.sug[id]).slice(0,8);
+      if(!ids.length)break;
+      let j;try{j=await alpPost({acao:'sugerir',item_ids:ids});}catch(e){ids.forEach(id=>{ALP.sug[id]={erro:e.message};});alpRender();break;}
+      ids.forEach(id=>{ALP.sug[id]=(j.itens||{})[id]||{erro:'sem resposta'};});
+      alpRender();
+    }
+  }finally{ALP.sugCarregando=false;}
+}
+// numeros do menu e do aviso contam so o que ainda espera decisao nesta tela
+function alpPendentes(){return ((ALP.d&&ALP.d.alertas)||[]).filter(a=>{const e=ALP.est[a.item_id];return !(e&&(e.estado==='aprovado'||e.estado==='rejeitado'));});}
+function alpResumo(){
+  const L=alpPendentes(),c=t=>L.filter(a=>a.alerta===t).length;
+  return {total:L.length,piso_acima_preco:c('piso_acima_preco'),abaixo_minimo:c('abaixo_minimo'),piso_acionado:c('piso_acionado'),
+    cobriu_7d:Math.round(L.reduce((s,a)=>s+Number(a.cobriu_7d||0),0)*100)/100};
+}
+function alpBadge(){const t=ALP.d?String(alpResumo().total||''):'';['ocnAlertaBadge','ocnAlertaBadgeTop'].forEach(id=>{const b=document.getElementById(id);if(b)b.textContent=t;});}
 function alpAviso(){
   const w=document.getElementById('alpWrap');if(!w)return;
-  const R=ALP.d&&ALP.d.resumo;
+  const R=ALP.d&&alpResumo();
   const mostra=aba==='ocelot'&&ocelotSub!=='alertas'&&!ALP.fechado&&R&&R.total>0&&EU&&pode('ocelot_cadastro');
   if(!mostra){w.style.display='none';w.innerHTML='';return;}
   const partes=[];
@@ -5225,9 +5254,85 @@ function alpAviso(){
 }
 function renderAlertasPreco(){
   const app=document.getElementById('app');app.style.maxWidth='none';sincOcelotNav();
-  if(!ALP.carregando&&(!ALP.d||Date.now()-ALP.em>=ALP_VALIDADE_MS))alpCarregar();else alpRender();
+  if(!ALP.carregando&&(!ALP.d||Date.now()-ALP.em>=ALP_VALIDADE_MS))alpCarregar();else{alpRender();alpSugerir();}
 }
 function alpFiltro(campo,v){ALP[campo]=(ALP[campo]===v?'':v);alpRender();}
+function alpAbre(i){const id=(ALP.vis||[])[i];if(!id)return;ALP.abre[id]=!ALP.abre[id];alpRender();}
+function alpPct(v){return v==null?'—':String(Math.round(Number(v)*10)/10).replace('.',',')+'%';}
+// Aprovar: muda o preco no ML. extra = {promocao:'remover'|'manter'} ou {forcar_faixa:true} quando a tela perguntou
+async function alpAprovar(i,extra){
+  const id=(ALP.vis||[])[i],a=((ALP.d&&ALP.d.alertas)||[]).find(x=>x.item_id===id),s=ALP.sug[id];
+  if(!a||!s||s.preco==null||s.ja_paga)return;
+  if(!extra&&!confirm('Mudar o preço de '+(a.titulo||id)+' no Mercado Livre de '+dvR(s.preco_base)+' para '+dvR(s.preco)+'?'))return;
+  ALP.est[id]={estado:'aplicando'};alpRender();
+  try{
+    const {status,j}=await alpPostRaw(Object.assign({acao:'aprovar',item_id:id,preco:s.preco,preco_base:s.preco_base},extra||{}));
+    if(j.ok){
+      ALP.est[id]=j.agendado?{estado:'aprovado',msg:'Aprovado: '+dvR(s.preco)+' fica agendado para quando a promoção acabar.'}
+        :{estado:'aprovado',msg:'Aprovado: preço no ML foi de '+dvR(j.antes)+' para '+dvR(j.depois)+'.'+(j.aviso?' '+j.aviso:'')};
+    }else if(j.em_promocao){
+      ALP.est[id]={estado:'promocao',msg:'Este anúncio está em promoção ('+(j.promocoes||[]).map(p=>p.nome||p.tipo||'promoção').join(', ')+'). Escolha como aplicar:'};
+    }else if(j.fora_faixa){
+      ALP.est[id]={estado:'faixa',msg:j.erro+'. Confira o preço sugerido antes de aplicar.'};
+    }else{
+      if(j.sugestao)ALP.sug[id]=j.sugestao;
+      ALP.est[id]={estado:'erro',msg:(j.erro||('erro '+status))+(j.mudou&&j.sugestao&&!j.sugestao.ja_paga?' Confira o novo número e aprove de novo se fizer sentido.':'')};
+    }
+  }catch(e){ALP.est[id]={estado:'erro',msg:e.message};}
+  alpBadge();alpRender();
+}
+async function alpRejeitar(i){
+  const id=(ALP.vis||[])[i],a=((ALP.d&&ALP.d.alertas)||[]).find(x=>x.item_id===id),s=ALP.sug[id];
+  if(!a)return;
+  if(!confirm('Rejeitar a sugestão para '+(a.titulo||id)+'?\n\nO anúncio sai dos alertas e só volta se a diferença para o preço mínimo mudar mais de 5 pontos percentuais ou depois de 30 dias. O preço no ML não muda.'))return;
+  ALP.est[id]={estado:'aplicando'};alpRender();
+  try{await alpPost({acao:'rejeitar',item_id:id,preco_sugerido:s&&s.preco!=null?s.preco:null});ALP.est[id]={estado:'rejeitado',msg:'Rejeitado: só volta com mudança acima de 5 pontos ou em 30 dias.'};}
+  catch(e){ALP.est[id]={estado:'erro',msg:e.message};}
+  alpBadge();alpRender();
+}
+// coluna do preco sugerido + botoes
+function alpSugCel(a,i){
+  const s=ALP.sug[a.item_id],e=ALP.est[a.item_id]||{};
+  if(!s)return '<span style="color:var(--muted);font-size:12px">calculando…</span>';
+  if(s.erro)return '<span style="color:var(--muted);font-size:12px" title="'+escH(s.erro)+'">sem sugestão</span>'+alpBotoes(i,a,s,e,false);
+  let h='<b>'+dvR(s.preco)+'</b><div style="font-size:11px;color:var(--muted)">'+escH(s.alvo_texto||'')+' '+dvR(s.alvo)+'</div>';
+  if(s.ja_paga)return h+'<div style="font-size:11.5px;color:#86efac">o preço atual já paga</div>'+alpBotoes(i,a,s,e,false);
+  return h+alpBotoes(i,a,s,e,true);
+}
+function alpBotoes(i,a,s,e,aprova){
+  const b=(txt,fn,cor)=>'<button onclick="'+fn+'" style="font:inherit;font-size:12px;margin:4px 4px 0 0;padding:3px 9px;border-radius:6px;cursor:pointer;border:1px solid '+cor+';background:transparent;color:'+cor+'">'+txt+'</button>';
+  if(e.estado==='aplicando')return '<div style="font-size:12px;color:var(--muted);margin-top:4px">aplicando…</div>';
+  if(e.estado==='aprovado'||e.estado==='rejeitado')return '<div style="font-size:12px;margin-top:4px;color:'+(e.estado==='aprovado'?'#86efac':'#cbd5e1')+'">'+escH(e.msg)+'</div>';
+  let h='<div>';
+  if(e.estado==='promocao'&&pode('alterar_ml'))h+='<div style="font-size:12px;color:#fcd34d;margin-top:4px">'+escH(e.msg)+'</div>'
+    +b('Sair da promoção e aplicar','alpAprovar('+i+',{promocao:\'remover\'})','#f59e0b')+b('Aplicar quando a promoção acabar','alpAprovar('+i+',{promocao:\'manter\'})','#93c5fd');
+  else if(e.estado==='faixa'&&pode('alterar_ml'))h+='<div style="font-size:12px;color:#fcd34d;margin-top:4px">'+escH(e.msg)+'</div>'+b('Aplicar mesmo assim','alpAprovar('+i+',{forcar_faixa:true})','#f59e0b');
+  else{
+    if(e.estado==='erro')h+='<div style="font-size:12px;color:#f87171;margin-top:4px">'+escH(e.msg)+'</div>';
+    if(aprova&&pode('alterar_ml'))h+=b('Aprovar','alpAprovar('+i+')','#22c55e');
+  }
+  h+=b('Rejeitar','alpRejeitar('+i+')','#94a3b8')+(s.conta?b(ALP.abre[a.item_id]?'Esconder conta':'Ver conta','alpAbre('+i+')','#93c5fd'):'');
+  return h+'</div>';
+}
+// "como chegou no numero": a formula no preco atual e no sugerido
+function alpConta(a){
+  const s=ALP.sug[a.item_id];if(!s||!s.conta)return '';
+  const C=s.conta,col=[['Preço atual',C.atual],['Preço sugerido',C.sugerido]].filter(x=>x[1]);
+  const lin=(rot,f)=>'<tr><td class="l">'+rot+'</td>'+col.map(x=>'<td>'+f(x[1])+'</td>').join('')+'</tr>';
+  let h='<table style="max-width:560px;margin:4px 0"><thead><tr><th class="l">Fórmula do repasse</th>'+col.map(x=>'<th>'+x[0]+'</th>').join('')+'</tr></thead><tbody>'
+    +lin('Preço de venda',x=>dvR(x.preco))
+    +lin('− Tarifa do ML ('+escH(s.tipo==='gold_pro'?'premium':s.tipo==='gold_special'?'clássico':(s.tipo||'anúncio'))+')',x=>dvR(x.tarifa_ml)+' <span style="color:var(--muted)">'+alpPct(x.tarifa_pct)+'</span>')
+    +lin('− Frete',x=>dvR(x.frete)+(x.preco>=79?' <span style="color:var(--muted)">grátis, pago pelo vendedor</span>':''))
+    +lin('= Líquido',x=>dvR(x.liquido))
+    +lin('− Parte da Ocelot ('+alpPct(s.repasse_pct)+' do preço)',x=>dvR(x.retencao_ocelot))
+    +lin('<b>= Fórmula paga ao fornecedor</b>',x=>'<b>'+dvR(x.repasse_formula)+'</b>')
+    +lin(escH(s.alvo_texto||'Piso')+' a pagar',()=>dvR(s.alvo))
+    +lin('Sobra (+) ou Ocelot cobre (−)',x=>'<b style="color:'+(x.sobra<0?'#f87171':'#86efac')+'">'+dvR(x.sobra)+'</b>')
+    +'</tbody></table>';
+  h+='<div style="font-size:11.5px;color:var(--muted)">Tarifa lida agora no ML para o tipo e a categoria deste anúncio; frete grátis do anúncio a partir de R$ 79; abaixo disso '+dvR(s.frete_abaixo_79)+(s.frete_abaixo_79_origem==='vendas'?' (frete das vendas deste anúncio)':' (frete de referência, sem vendas abaixo de R$ 79)')+'. O sugerido é o menor preço terminado em ,90 em que a fórmula paga o '+escH((s.alvo_texto||'piso').replace(/ de R\$ 40$/,''))+'.'
+    +(s.piso_cadastro_hoje!=null&&Math.abs(Number(s.piso_cadastro_hoje)-Number(s.alvo))>=0.01?' Atenção: o cadastro de hoje mostra '+dvR(s.piso_cadastro_hoje)+'.':'')+'</div>';
+  return h;
+}
 function alpRender(){
   if(aba!=='ocelot'||ocelotSub!=='alertas')return;
   const app=document.getElementById('app'),D=ALP.d;
@@ -5236,12 +5341,13 @@ function alpRender(){
     +'<button class="pri" onclick="alpCarregar()"'+(ALP.carregando?' disabled':'')+'>'+(ALP.carregando?'Calculando…':'↻ Atualizar')+'</button></div>';
   if(ALP.erro)h+='<div class="dv-alerta">Não foi possível calcular os alertas agora ('+escH(ALP.erro)+').</div>';
   if(!D){app.innerHTML=h+'<div class="empty">'+(ALP.carregando?'Calculando os alertas…':'')+'</div></div>';return;}
-  const R=D.resumo||{},L=D.alertas||[];
+  const R=alpResumo(),RS=D.resumo||{},L=D.alertas||[];
   const card=(l,v,s,cor)=>'<div class="curva-card"><div class="lbl">'+l+'</div><div class="val"'+(cor?' style="color:'+cor+'"':'')+'>'+v+'</div><div class="sub">'+(s||'&nbsp;')+'</div></div>';
   h+='<div class="dv-cards">'+card('Ocelot cobriu',dvR(R.cobriu_7d||0),'piso pago nos últimos 7 dias',R.cobriu_7d>0?'#f87171':'')
     +card('Piso acima do preço',dvN(R.piso_acima_preco),'conferir o cadastro do piso',R.piso_acima_preco?'#f87171':'')
     +card('Abaixo do mínimo',dvN(R.abaixo_minimo),'anúncios ativos',R.abaixo_minimo?'#fcd34d':'')
-    +card('Piso acionado',dvN(R.piso_acionado),'com venda na semana, preço já ok')+'</div>';
+    +card('Piso acionado',dvN(R.piso_acionado),'com venda na semana')+'</div>';
+  if(RS.rejeitados||RS.aprovados)h+='<div class="sub" style="margin:0 0 8px">'+[RS.rejeitados?RS.rejeitados+' rejeitado'+(RS.rejeitados>1?'s':'')+' fora da lista (voltam com mudança acima de 5 pontos ou em 30 dias)':'',RS.aprovados?RS.aprovados+' aprovado'+(RS.aprovados>1?'s':'')+' esperando a próxima leitura do preço no ML':''].filter(Boolean).join('; ')+'.</div>';
   if(!L.length){app.innerHTML=h+'<div class="dv-sec"><div class="empty">Nenhum alerta: todos os anúncios ativos com piso pagam o fornecedor pela fórmula.</div></div></div>';return;}
   const forns=[...new Set(L.map(a=>a.fornecedor||'sem fornecedor'))].sort();
   let f='<div class="dv-bar"><span style="font-size:12.5px;color:var(--muted)">Tipo</span>';
@@ -5250,25 +5356,30 @@ function alpRender(){
   ALP.forns=forns;forns.forEach((x,i)=>{f+='<button class="'+(ALP.forn===x?'on':'')+'" onclick="alpFiltro(\'forn\',ALP.forns['+i+'])">'+escH(x)+'</button>';});
   h+=f+'</div>';
   const V=L.filter(a=>(!ALP.tipo||a.alerta===ALP.tipo)&&(!ALP.forn||(a.fornecedor||'sem fornecedor')===ALP.forn));
-  h+='<div class="dv-sec"><div style="overflow-x:auto"><table><thead><tr><th class="l">Alerta</th><th class="l">Anúncio</th><th class="l">Fornecedor</th><th>Preço atual</th><th>Piso</th><th title="Menor preço terminado em ,90 que paga o piso pela fórmula">Preço mínimo</th><th title="Quanto a fórmula repassa ao fornecedor no preço atual">Fórmula paga</th><th>Vendas 7 dias</th><th>Ocelot cobriu 7 dias</th></tr></thead><tbody>';
-  for(const a of V){
+  ALP.vis=V.map(a=>a.item_id);
+  h+='<div class="dv-sec"><div style="overflow-x:auto"><table><thead><tr><th class="l">Alerta</th><th class="l">Anúncio</th><th class="l">Fornecedor</th><th>Preço atual</th><th>Piso</th><th title="Menor preço terminado em ,90 que paga o piso pela fórmula, com taxa e frete das vendas dos últimos 90 dias">Preço mínimo</th><th title="Quanto a fórmula repassa ao fornecedor no preço atual">Fórmula paga</th><th>Vendas 7 dias</th><th>Ocelot cobriu 7 dias</th><th class="l" title="Com a tarifa e o frete lidos agora no ML para este anúncio">Preço sugerido</th></tr></thead><tbody>';
+  V.forEach((a,i)=>{
     const T=ALP_TIPOS[a.alerta]||['',''];
     const ref=a.taxa_ml_pct!=null?'taxa ML '+String(a.taxa_ml_pct).replace('.',',')+'%, frete '+dvR(a.frete_ref)+' ('+(a.ref_vendas||0)+' venda'+((a.ref_vendas||0)===1?'':'s')+' do '+(a.ref_origem==='sku'?'SKU':'anúncio')+')':'';
     const tit=a.permalink?'<a class="ae-prod" href="'+escH(a.permalink)+'" target="_blank" rel="noopener">'+escH(a.titulo||a.item_id)+'</a>':escH(a.titulo||a.item_id);
-    h+='<tr><td class="l"><span class="alp-tag '+T[1]+'" title="'+escH(T[2]||'')+'">'+T[0]+'</span></td>'
-      +'<td class="l">'+tit+'<div style="font-size:11.5px;color:var(--muted)">'+escH(a.item_id)+(a.sku?' · SKU '+escH(a.sku):'')+(a.obs?'<br><span style="color:#fcd34d">'+escH(a.obs)+'</span>':'')+'</div></td>'
+    const dc=a.decisao&&a.decisao.decisao==='falhou'?'<br><span style="color:#f87171">última aprovação falhou: '+escH((a.decisao.detalhe&&a.decisao.detalhe.erro)||'erro do ML')+'</span>':'';
+    h+='<tr><td class="l"><span class="alp-tag '+T[1]+'" title="'+escH(T[2]||'')+'">'+T[0]+'</span>'+(a.voltou?'<div style="font-size:11px;color:#fcd34d;margin-top:3px" title="'+escH(a.voltou)+'">voltou</div>':'')+'</td>'
+      +'<td class="l">'+tit+'<div style="font-size:11.5px;color:var(--muted)">'+escH(a.item_id)+(a.sku?' · SKU '+escH(a.sku):'')+(a.obs?'<br><span style="color:#fcd34d">'+escH(a.obs)+'</span>':'')+(a.voltou?'<br><span style="color:#fcd34d">'+escH(a.voltou)+'</span>':'')+dc+'</div></td>'
       +'<td class="l">'+escH(a.fornecedor||'—')+'</td>'
       +'<td>'+dvR(a.preco)+'</td>'
-      +'<td title="'+(a.piso_origem==='regra'?'regra de R$ 40':'cadastrado por '+(a.piso_origem==='sku'?'SKU':'anúncio'))+'">'+dvR(a.piso)+'<div style="font-size:11px;color:var(--muted)">'+(a.piso_origem==='regra'?'regra':a.piso_origem==='sku'?'por SKU':'por anúncio')+'</div></td>'
+      +'<td title="'+(a.piso_origem==='regra'?'regra de R$ 40':'repasse mínimo cadastrado por '+(a.piso_origem==='sku'?'SKU':'anúncio'))+'">'+dvR(a.piso)+'<div style="font-size:11px;color:var(--muted)">'+(a.piso_origem==='regra'?'piso padrão':a.piso_origem==='sku'?'mínimo do SKU':'mínimo do anúncio')+'</div></td>'
       +'<td title="'+escH(ref)+'"><b>'+(a.preco_minimo!=null?dvR(a.preco_minimo):'—')+'</b></td>'
       +'<td>'+(a.repasse_formula!=null?dvR(a.repasse_formula):'—')+'</td>'
       +'<td>'+(a.vendas_7d?dvN(a.vendas_7d):'—')+'</td>'
-      +'<td>'+(Number(a.cobriu_7d)>0?'<b style="color:#f87171">'+dvR(a.cobriu_7d)+'</b>':'—')+'</td></tr>';
-  }
+      +'<td>'+(Number(a.cobriu_7d)>0?'<b style="color:#f87171">'+dvR(a.cobriu_7d)+'</b>':'—')+'</td>'
+      +'<td class="l" style="min-width:190px">'+alpSugCel(a,i)+'</td></tr>';
+    if(ALP.abre[a.item_id])h+='<tr><td></td><td class="l" colspan="9">'+alpConta(a)+'</td></tr>';
+  });
   h+='</tbody></table></div>';
   const lido=L.map(a=>a.preco_lido_em).filter(Boolean).sort().pop();
-  h+='<div class="sub" style="margin:10px 0 0">Preço mínimo = (piso + frete) ÷ (1 − taxa ML − repasse do mês), arredondado para cima em ,90. Taxa e frete vêm das vendas de 1 unidade dos últimos 90 dias. '
-    +'Não é o "sugerido" do Cadastro, que também cobre promoção de 5%. '+(lido?'Preços lidos em '+fmtDt(lido)+'. ':'')+'Nada nesta tela muda preço no Mercado Livre.</div></div>';
+  h+='<div class="sub" style="margin:10px 0 0">Preço mínimo = (piso + frete) ÷ (1 − taxa ML − repasse do mês), arredondado para cima em ,90, com taxa e frete das vendas de 1 unidade dos últimos 90 dias. '
+    +'Preço sugerido = mesma fórmula com a tarifa e o frete lidos agora no ML para o anúncio (Ver conta mostra o cálculo). '+(lido?'Preços lidos em '+fmtDt(lido)+'. ':'')
+    +'<b>Aprovar muda o preço no Mercado Livre</b>: antes de gravar, o sistema confere de novo o preço atual e a sugestão; se algo mudou, não grava. Rejeitar só tira o anúncio da lista.</div></div>';
   app.innerHTML=h+'</div>';
 }
 const FAB_API=SB_URL+'/functions/v1/ml-ocelot-fabricacao';
